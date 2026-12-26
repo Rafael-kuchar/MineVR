@@ -10,9 +10,10 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v49)</h1>
+<h1>Torrão VR (v50)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, balance o punho para atacar. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
-<p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
+<p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
+<p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="224"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
 <p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label></p>
 <p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
@@ -615,7 +616,7 @@ const PREVER=1; // 0 desliga a previsão da mão
 const PESO=.6, NEUTRO=.4; // quanto o pulso inclina o raio, e a inclinação considerada "reta"
 let ESCALA=.65; // resolução do 3D, escolhida na tela inicial
 // controles da tela inicial (lembrados neste aparelho)
-for(const [id,rotulo] of [['res','vres'],['nit','vnit']]){
+for(const [id,rotulo] of [['res','vres'],['nit','vnit'],['maos','vmaos']]){
   const el=document.getElementById(id), ver=()=>document.getElementById(rotulo).textContent=el.value;
   try{el.value=localStorage.getItem('torrao-'+id)??el.value}catch{}
   ver();el.oninput=()=>{ver();try{localStorage.setItem('torrao-'+id,el.value)}catch{}};
@@ -650,7 +651,7 @@ function animate(){
     tA.copy(h.vel).multiplyScalar(idade<300?Math.min(idade+20,140)/1000*ganho*PREVER:0).clampLength(0,.08);
     // mão sumida: volta a ficar parada em relação à cabeça
     tQ.identity();if(t-h.seen>800)tQ.copy(h.q).invert().premultiply(headQ);
-    const k=1-Math.exp(-dt/14);
+    const k=1-Math.exp(-dt/9);
     h.now.forEach((v,i)=>v.lerp(tB.copy(h.goal[i]).applyQuaternion(tQ).add(tA),k));
     h.arm.position.setFromMatrixPosition(head.matrix).add(h.now[0]);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
@@ -767,7 +768,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 let prog,fbo,buf,vao,pbos,livres,timer=0;
 const fila=[];
 function initCopy(cam){
-  const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=Number(document.getElementById('maos').value)/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
