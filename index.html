@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v39)</h1>
+<h1>Torrão VR (v40)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox" checked> FSR 1</label></p>
@@ -184,6 +184,7 @@ const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.18,.05);
   return v.applyMatrix4(head.matrix)};
 let lastFrame=0, erro='';
 let deitado=false, pulso=0;
+const PREVER=1; // 0 desliga a previsão da mão
 const PESO=.6, NEUTRO=.4; // quanto o pulso inclina o raio, e a inclinação considerada "reta"
 let ESCALA=.65; // resolução do 3D, escolhida na tela inicial
 // controles da tela inicial (lembrados neste aparelho)
@@ -197,7 +198,10 @@ function animate(){
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
-    h.now.forEach((v,i)=>v.lerp(h.goal[i],1-Math.exp(-dt/60)));
+    // prevê onde a mão está agora (parada não adianta nada, para não tremer)
+    const adianta=V();
+    if(h.vel&&h.vel.length()>.00012)adianta.copy(h.vel).multiplyScalar(Math.min(t-h.seen,180)*PREVER).clampLength(0,.08);
+    h.now.forEach((v,i)=>v.lerp(h.goal[i].clone().add(adianta),1-Math.exp(-dt/40)));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
@@ -386,11 +390,17 @@ function processar(res,P,time){
   for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[]}
 }
 function handle(h,lm,w,P,time,right){
+  const passou=time-h.seen, antes=h.goal[0].clone();
   h.seen=time;
   const d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*2/P[0],(lm[a].y-lm[b].y)*2/P[5]);
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
   [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
     h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
+  // velocidade da mão, usada para adiantar o desenho e compensar o atraso da leitura
+  if(h.arm.visible&&passou>0&&passou<300){
+    const v=h.goal[0].clone().sub(antes).divideScalar(passou);v.z*=.3; // a profundidade treme mais
+    h.vel=h.vel?h.vel.lerp(v,.5):v;
+  }else h.vel=null;
   if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
