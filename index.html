@@ -10,8 +10,8 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v50)</h1>
-<p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, balance o punho para atacar. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
+<h1>Torrão VR (v51)</h1>
+<p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
 <p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="224"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
@@ -490,13 +490,18 @@ function criarMob(px,pz){
 function tirar(i){const g=mobs[i].g;scene.remove(g);g.traverse(o=>{o.geometry?.dispose()});mobs[i].mats.forEach(m=>m.dispose());mobs.splice(i,1)}
 function limparMobs(){while(mobs.length)tirar(0);vida=20}
 function bater(forte){
-  const m=head.matrix.elements;let alvo=-1,melhor=3.2;
-  mobs.forEach((b,i)=>{if(b.morto)return;const dx=b.g.position.x-m[12],dy=b.g.position.y+b.t.alto*.6-m[13],dz=b.g.position.z-m[14],d=Math.hypot(dx,dy,dz);
-    if(d<melhor&&-(dx*m[8]+dy*m[9]+dz*m[10])/d>.75){alvo=i;melhor=d}});
-  if(alvo<0)return false;
-  const b=mobs[alvo], agora=performance.now();if(agora-golpe<450)return true;golpe=agora;
-  b.vida-=forte?6:1;b.dor=.35;const dx=b.g.position.x-m[12],dz=b.g.position.z-m[14],n=Math.hypot(dx,dz)||1;b.vx=dx/n*4;b.vz=dz/n*4;
-  navigator.vibrate?.(40);if(b.vida<=0)b.morto=.45;return true;
+  const m=head.matrix.elements, fx=-m[8], fz=-m[10], fn=Math.hypot(fx,fz)||1, alcance=forte?4.5:3.2, abertura=forte?.25:.75;
+  let alvos=[];
+  mobs.forEach(b=>{if(b.morto)return;const dx=b.g.position.x-m[12],dy=b.g.position.y+b.t.alto*.6-m[13],dz=b.g.position.z-m[14],d=Math.hypot(dx,dy,dz);
+    const mira=forte?(dx*fx+dz*fz)/(fn*(Math.hypot(dx,dz)||1)):-(dx*m[8]+dy*m[9]+dz*m[10])/d;
+    if(d<alcance&&(mira>abertura||(forte&&d<1.5)))alvos.push({b,d,dx,dz})});
+  if(!alvos.length)return false;
+  const agora=performance.now();if(agora-golpe<(forte?350:450))return true;golpe=agora;
+  if(!forte)alvos=[alvos.reduce((a,c)=>c.d<a.d?c:a)];
+  for(const {b,dx,dz} of alvos){
+    b.vida-=forte?8:1;b.dor=.35;const n=Math.hypot(dx,dz)||1;b.vx=dx/n*5;b.vz=dz/n*5;
+    if(b.vida<=0)b.morto=.45}
+  navigator.vibrate?.(40);return true;
 }
 const telaMorte=new THREE.Group();telaMorte.visible=false;scene.add(telaMorte);
 const plano=(w,h,mat,ordem)=>{const o=new THREE.Mesh(new THREE.PlaneGeometry(w,h),mat);o.renderOrder=ordem;telaMorte.add(o);return o};
@@ -522,7 +527,8 @@ function verMorte(){
 function vivos(m,dt){
   if(morreu){espada.visible=false;return}
   espada.visible=slots[sel]===ESP;
-  if(R.arm.visible&&R.fist&&R.vel.length()>1.2)bater(slots[sel]===ESP);
+  const comEspada=slots[sel]===ESP;
+  if(R.arm.visible&&(comEspada?R.vel.length()>.55:R.fist&&R.vel.length()>1.2))bater(comEspada);
   if(!(dt>0))return;
   const px=m[12], pz=m[14];
   if((novoMob-=dt)<0&&mobs.length<9){novoMob=3;criarMob(px,pz)}
@@ -1005,7 +1011,7 @@ function aim(point,origin){
 function act(g){
   if(morreu)return;
   R.punch=1;navigator.vibrate?.(40);
-  if(g===1&&bater(R.fist))return;
+  if(g===1&&bater(slots[sel]===ESP))return;
   if(!target||(g===2&&(slots[sel]==null||slots[sel]===ESP)))return;
   if(g===1)remove(target.bloco);
   else add(cursor.position.clone().addScaledVector(target.face.normal,S),slots[sel]);
