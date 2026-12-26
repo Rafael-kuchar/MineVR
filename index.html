@@ -489,7 +489,7 @@ function criarMob(px,pz){
 function tirar(i){const g=mobs[i].g;scene.remove(g);g.traverse(o=>{o.geometry?.dispose()});mobs[i].mats.forEach(m=>m.dispose());mobs.splice(i,1)}
 function limparMobs(){while(mobs.length)tirar(0);vida=20}
 function bater(forte){
-  const m=head.matrix.elements, fx=-m[8], fz=-m[10], fn=Math.hypot(fx,fz)||1, alcance=forte?4.5:3.2, abertura=forte?.25:.75;
+  const m=head.matrix.elements, fx=-m[8], fz=-m[10], fn=Math.hypot(fx,fz)||1, alcance=forte?4.9:3.5, abertura=forte?.15:.68;
   let alvos=[];
   mobs.forEach(b=>{if(b.morto)return;const dx=b.g.position.x-m[12],dy=b.g.position.y+b.t.alto*.6-m[13],dz=b.g.position.z-m[14],d=Math.hypot(dx,dy,dz);
     const mira=forte?(dx*fx+dz*fz)/(fn*(Math.hypot(dx,dz)||1)):-(dx*m[8]+dy*m[9]+dz*m[10])/d;
@@ -527,7 +527,7 @@ function vivos(m,dt){
   if(morreu){espada.visible=false;return}
   espada.visible=slots[sel]===ESP;
   const comEspada=slots[sel]===ESP;
-  if(R.arm.visible&&(comEspada?R.vel.length()>.55:R.fist&&R.vel.length()>1.2))bater(comEspada);
+  if(R.arm.visible&&(comEspada?R.vel.length()>.48:R.fist&&R.vel.length()>1.05))bater(comEspada);
   if(!(dt>0))return;
   const px=m[12], pz=m[14];
   if((novoMob-=dt)<0&&mobs.length<5){novoMob=4;criarMob(px,pz)}
@@ -618,6 +618,7 @@ const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.18,.05);
 let lastFrame=0, erro='';
 let deitado=false, pulso=0;
 const PREVER=1.5; // 0 desliga a previsão da mão
+const GANHO=1.12; // motion boost: a mão do jogo anda 12% a mais que a real (1 desliga)
 const PESO=.6, NEUTRO=.4; // quanto o pulso inclina o raio, e a inclinação considerada "reta"
 let ESCALA=.65; // resolução do 3D, escolhida na tela inicial
 // controles da tela inicial (lembrados neste aparelho)
@@ -868,15 +869,19 @@ async function criarRastreador(opcoes,session){
         worker.onerror=e=>{clearTimeout(limite);falha(new Error(e.message))};
         worker.postMessage({lib:LIB,opcoes:o});
       });
+      let sobra=null; // o buffer vai e volta do Worker, sem alocar 300 KB a cada leitura
+      const enviar=(P,q,time)=>{const b=sobra||new ArrayBuffer(W*H*4);sobra=null;new Uint8ClampedArray(b).set(pixels);worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
       worker.onmessage=({data})=>{
-        ocupado=false;
+        ocupado=false;if(data.buf&&data.buf.byteLength===W*H*4)sobra=data.buf;
         if(data.erro){erro||=data.erro;return}
         try{receber(data)}catch(e){erro||=e.stack||String(e)}
+        // já chegou quadro mais novo: lê agora, sem esperar o próximo (só se o desenho está com folga)
+        if(ritmo.corte<=0&&ultimo&&ultimo.t>data.time){ocupado=true;est.pedido=performance.now();enviar(ultimo.P,ultimo.q.toArray(),ultimo.t)}
       };
       worker.onerror=e=>{ocupado=false;erro||=e.message};
       session.addEventListener('end',()=>worker.terminate());
       modo=o.baseOptions.delegate;
-      return (P,q,time)=>{const b=pixels.slice().buffer;worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
+      return enviar;
     }catch(e){worker?.terminate();falhou=e.message}
   }
   modo='sem Worker ('+falhou+')';
@@ -888,24 +893,36 @@ let ant=null, ultimo=null;
 function reduz(src,w,h,p){const W2=w>>1,H2=h>>1,o=new Uint8Array(W2*H2),c=p>1?1:0;
   for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){const i=(y*2*w+x*2)*p+c;o[y*W2+x]=(src[i]+src[i+p]+src[i+w*p]+src[i+w*p+p])>>2}
   return {d:o,w:W2,h:H2}}
-const va=new Float32Array(144), vb=new Float32Array(144);
-function custo(A,B,cx,cy,rx,ry,dx,dy){ // diferença média, ignorando mudança de luz
-  let ma=0,mb=0,n=0;
-  for(let j=0;j<12;j++){const y=Math.round(cy+(j/5.5-1)*ry), ya=Math.max(0,Math.min(A.h-1,y))*A.w, yb=Math.max(0,Math.min(B.h-1,y+dy))*B.w;
-    for(let i=0;i<12;i++,n++){const x=Math.round(cx+(i/5.5-1)*rx);
-      ma+=va[n]=A.d[ya+Math.max(0,Math.min(A.w-1,x))];mb+=vb[n]=B.d[yb+Math.max(0,Math.min(B.w-1,x+dx))]}}
-  let s=0;const m=(ma-mb)/144;for(let k=0;k<144;k++)s+=Math.abs(va[k]-vb[k]-m);
+const va=new Float32Array(144), vb=new Float32Array(144), amX=new Int32Array(12), amY=new Int32Array(12), colB=new Int32Array(12);
+let somaA=0;
+// amostra o quadro anterior uma vez só por busca (não muda entre um deslocamento e outro)
+function prepara(A,cx,cy,rx,ry){
+  for(let i=0;i<12;i++){amX[i]=Math.round(cx+(i/5.5-1)*rx);amY[i]=Math.round(cy+(i/5.5-1)*ry)}
+  let soma=0;
+  for(let j=0,n=0;j<12;j++){const l=Math.max(0,Math.min(A.h-1,amY[j]))*A.w;
+    for(let i=0;i<12;i++,n++)soma+=va[n]=A.d[l+Math.max(0,Math.min(A.w-1,amX[i]))]}
+  somaA=soma;
+}
+function custo(B,dx,dy,lim){ // diferença média, ignorando mudança de luz; desiste quando já passou de lim
+  const d=B.d,w=B.w;let soma=0;
+  for(let i=0;i<12;i++)colB[i]=Math.max(0,Math.min(w-1,amX[i]+dx));
+  for(let j=0,n=0;j<12;j++){const l=Math.max(0,Math.min(B.h-1,amY[j]+dy))*w;
+    for(let i=0;i<12;i++,n++)soma+=vb[n]=d[l+colB[i]]}
+  const m=(somaA-soma)/144, teto=lim*144+1e-6;let s=0;
+  for(let k=0;k<144;){for(const fim=k+12;k<fim;k++)s+=Math.abs(va[k]-vb[k]-m);if(s>teto)return 1e9}
   return s/144;
 }
 function fluxo(a,b,c){
   let best=1e9,bx=0,by=0;
+  prepara(a[1],c.x/2,c.y/2,c.rx/2,c.ry/2);
   for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){
-    const k=custo(a[1],b[1],c.x/2,c.y/2,c.rx/2,c.ry/2,dx,dy)+.2*(Math.abs(dx)+Math.abs(dy));
+    const p=.2*(Math.abs(dx)+Math.abs(dy)), k=custo(b[1],dx,dy,best-p)+p;
     if(k<best){best=k;bx=dx;by=dy}}
   if(Math.abs(bx)===8||Math.abs(by)===8)return null;
-  const f=(dx,dy)=>custo(a[0],b[0],c.x,c.y,c.rx,c.ry,dx,dy);
+  prepara(a[0],c.x,c.y,c.rx,c.ry);
+  const f=(dx,dy,lim=1e9)=>custo(b[0],dx,dy,lim);
   let x=bx*2,y=by*2,m=f(x,y);
-  for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){const k=f(bx*2+i,by*2+j);if(k<m){m=k;x=bx*2+i;y=by*2+j}}
+  for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){const k=f(bx*2+i,by*2+j,m);if(k<m){m=k;x=bx*2+i;y=by*2+j}}
   if(m>28)return null; // não achou a mão com segurança
   const sub=(e,d)=>{const q=e-2*m+d;return q>0?Math.max(-.5,Math.min(.5,(e-d)/(2*q))):0};
   return {x:x+sub(f(x-1,y),f(x+1,y)), y:y+sub(f(x,y-1),f(x,y+1))};
@@ -925,7 +942,10 @@ function quadro(m,rastrear){
 function aplica(h,m){
   const {p,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
   h.prof+=(h.alvo-h.prof)*(nova?1:.5);
-  const pt=p.map(([u,v,lz])=>{const z=h.prof*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z).applyQuaternion(m.q)});
+  const pt=p.map(([u,v,lz])=>{const z=h.prof*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z)});
+  // desloca a mão inteira (sem esticar o formato) e só então gira para o mundo
+  const gx=pt[0].x*(GANHO-1), gy=pt[0].y*(GANHO-1);
+  for(const v of pt){v.x+=gx;v.y+=gy;v.applyQuaternion(m.q)}
   if(nova)h.vel.set(0,0,0);else if(s>0)h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5);
   const a=nova?1:alfa(s>0?s:.033,4+30*h.vel.length());
   h.goal.forEach((g,i)=>g.lerp(pt[i],a));
@@ -960,7 +980,7 @@ function handle(h,lm,w,P,time,right,q){
   if(closed===h.fist)h.flips=0;
   else if(++h.flips>=(h.passo>80?1:2)){h.fist=closed;h.flips=0;h.hist=[]}
   if(!right)return;
-  const pinch=!h.fist&&!closed&&d(4,8)<palm*(h.held?.6:.35);
+  const pinch=!h.fist&&!closed&&d(4,8)<palm*(h.held?.65:.43);
   if(pinch&&!h.held){const b=hover||(performance.now()-lastHoverAt<400?lastHover:null);
     if(b&&(morreu?[renascer]:inv.visible?invBtns:barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}}
   h.held=pinch?1:0;
@@ -971,8 +991,8 @@ function handle(h,lm,w,P,time,right,q){
   if(!h.hist.length){h.hist.push({t:time,z,x,y});return}
   const near=h.hist.reduce((a,p)=>p.z<a.z?p:a), push=z-near.z;
   const open=nClosed===0, straight=Math.hypot(x-near.x,y-near.y)<Math.max(.07,push);
-  const hit=h.fist ? push>.035&&z>near.z*1.1
-                   : open&&time-shaking>500&&push>.07&&z>near.z*1.2;
+  const hit=h.fist ? push>.03&&z>near.z*1.085
+                   : open&&time-shaking>500&&push>.06&&z>near.z*1.17;
   if(!pinch&&!inv.visible&&!hover&&straight&&hit&&time-h.punchAt>700){h.punchAt=time;h.hist=[];act(h.fist?1:2)}
   else h.hist.push({t:time,z,x,y});
 }
@@ -982,15 +1002,15 @@ const seenAt=p=>{const v=p.clone().applyMatrix4(mx.copy(head.matrix).invert());r
 function aim(point,origin){
   const o=origin||V().setFromMatrixPosition(head.matrix);
   ray.set(o,point.clone().sub(o).normalize());
-  target=raio(ray.ray.origin,ray.ray.direction,4*S);
-  hover=null;let item=null;
+  target=raio(ray.ray.origin,ray.ray.direction,4.5*S);
+  const era=hover;hover=null;let item=null;
   const list=!morreu&&!inv.visible&&hud.visible?barBtns:null;
   if(origin&&morreu){
     const face=new THREE.Plane().setFromNormalAndCoplanarPoint(V().set(0,0,1).applyQuaternion(telaMorte.quaternion),telaMorte.position);
     let p=ray.ray.intersectPlane(face,V());
     if(!p){const olho=V().setFromMatrixPosition(head.matrix);p=new THREE.Ray(olho,o.clone().sub(olho).normalize()).intersectPlane(face,V())}
     if(p){const q=telaMorte.worldToLocal(p.clone()).sub(renascer.position);target=null;item={point:p};
-      if(Math.abs(q.x)<.19&&Math.abs(q.y)<.05){hover=renascer;lastHover=hover;lastHoverAt=performance.now()}}
+      if(Math.abs(q.x)<.23&&Math.abs(q.y)<.08){hover=renascer;lastHover=hover;lastHoverAt=performance.now()}}
   }
   sobre=false;
   if(origin&&inv.visible){
@@ -998,9 +1018,12 @@ function aim(point,origin){
     let p=ray.ray.intersectPlane(plano,V());
     if(!p){const olho=V().setFromMatrixPosition(head.matrix);p=new THREE.Ray(olho,o.clone().sub(olho).normalize()).intersectPlane(plano,V())}
     if(p){const q=inv.worldToLocal(p.clone());
-      if(Math.abs(q.x)<88*U&&Math.abs(q.y)<83*U){
+      if(Math.abs(q.x)<94*U&&Math.abs(q.y)<89*U){
         sobre=true;target=null;item={point:p};
-        hover=invBtns.find(b=>Math.abs(q.x-b.position.x)<=9*U&&Math.abs(q.y-b.position.y)<=9*U)||null;
+        const longe=b=>Math.max(Math.abs(q.x-b.position.x),Math.abs(q.y-b.position.y));
+        const perto=invBtns.reduce((a,b)=>longe(b)<longe(a)?b:a);
+        // fica no slot atual até sair um pouco dele, para não pular na hora da pinça
+        hover=invBtns.includes(era)&&longe(era)<=11*U?era:longe(perto)<=14*U?perto:null;
         if(hover){lastHover=hover;lastHoverAt=performance.now()}
         naMao.position.copy(p).add(V().set(0,0,.012).applyQuaternion(inv.quaternion));naMao.quaternion.copy(inv.quaternion);naMao.scale.copy(inv.scale)}}
   }
