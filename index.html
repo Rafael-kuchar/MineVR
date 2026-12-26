@@ -3,16 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Torrão VR</title>
+<title>MineVR</title>
 <style>
-body{margin:0;background:#173b45;color:#f4f7ee;font:17px/1.5 system-ui,sans-serif;padding:24px;max-width:40em}
-button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14e;color:#173b45}
+body{margin:0;min-height:100vh;background:#3b2a1c center/cover fixed;color:#fff;font:16px/1.4 monospace;padding:16px;box-sizing:border-box;text-align:center;text-shadow:2px 2px #3f3f3f}
+button{font:inherit;font-size:18px;width:100%;min-height:44px;margin:4px 0;color:#fff;text-shadow:2px 2px #3f3f3f;background:#727272;border:2px solid #000;box-shadow:inset 2px 2px #aaa,inset -2px -3px #4a4a4a;border-image-repeat:stretch}
+button:hover,button:active{outline:2px solid #fff}
+#titulo{position:relative;width:fit-content;margin:4vh auto 22px}
+#titulo h1{margin:0;font:900 clamp(48px,11vw,96px)/1 monospace;color:#c9c9c9;-webkit-text-stroke:2px #222;text-shadow:0 2px #999,0 4px #777,0 6px #555,0 9px #111}
+#splash{position:absolute;right:-20px;bottom:-16px;color:#ff0;font-weight:700;white-space:nowrap;rotate:-18deg;animation:pulsa .5s ease-in-out infinite alternate;text-shadow:2px 2px #3f3f00}
+@keyframes pulsa{to{scale:1.08}}
+#botoes,#opcoes{max-width:420px;margin:auto}
+#opcoes{background:#000b;padding:12px;margin-top:8px;text-align:left}
+#opcoes input[type=range],#opcoes input[type=text]{max-width:100%}
+.par{display:flex;gap:8px}
+#versao{margin-top:12px;text-align:left}
 </style>
 </head>
 <body>
-<h1>Torrão VR (v61)</h1>
+<div id="titulo"><h1>MineVR</h1><div id="splash"></div></div>
+<div id="botoes">
+<button id="pc">Um jogador (PC)</button>
+<button id="go">Modo Cardboard (VR)</button>
+<div class="par"><button type="button" onclick="opcoes.hidden=!opcoes.hidden">Opções...</button><button type="button" onclick="opcoes.hidden=false;pack.click()">Texturas...</button></div>
+</div>
+<div id="opcoes" hidden>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
-<p><label>Resolução 3D máxima (baixa sozinha se o FPS cair): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
+<p><label>Resolução 3D máxima (baixa sozinha se o FPS cair): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label><br><label><input id="autores" type="checkbox" checked> Resolução automática</label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
 <p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label></p>
 <p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
@@ -20,9 +36,12 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 <p><label>Seed: <input id="seed" type="text" placeholder="vazio = aleatória"></label> <button id="novo" type="button">Gerar mapa</button></p>
 <p><label>Distância (chunks): <span id="vchunks"></span><br><input id="chunks" type="range" min="2" max="10" value="3"></label><br><label>Neblina: <span id="vneblina"></span>%<br><input id="neblina" type="range" min="0" max="100" step="5" value="50"></label></p>
 <p><label>Sua skin (.png):<br><input id="skin" type="file" accept="image/png"></label><br><span id="vskin"></span></p>
-<button id="go">Entrar no modo Cardboard</button>
-<button id="pc">Testar no PC</button>
+</div>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
+<div id="versao">MineVR v61</div>
+<script>
+{const f=['O Torrão manda lembranças!','Antes eu era Torrão!','100% feito de torrão!','Cuidado com o torrão solto!','Torrão nunca morre!','Procure o Torrão!'];splash.textContent=f[Math.random()*f.length|0]}
+</script>
 <script>
 const avisar=t=>{let d=document.getElementById('falha');if(!d){d=document.createElement('pre');d.id='falha';d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:9;margin:0;padding:8px;background:#900;color:#fff;white-space:pre-wrap;font:13px monospace';document.body.append(d)}d.textContent+=t+'\n'};
 addEventListener('error',e=>avisar('ERRO: '+(e.message||'não carregou '+(e.target.src||'um arquivo'))+(e.lineno?' (linha '+e.lineno+')':'')),true);
@@ -117,6 +136,11 @@ function guardado(arq){
     };
   });
 }
+async function menuMine(zip,caminhos){
+  const url=async re=>{const p=caminhos.find(c=>re.test(c));if(!p)return;const im=await zip.png(p),c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);return c.toDataURL()};
+  const fundo=await url(/gui\/title\/background\/panorama_0\.png$/),botao=await url(/gui\/sprites\/widget\/button\.png$/);
+  if(fundo)document.body.style.backgroundImage=`url(${fundo})`;
+  if(botao)for(const b of document.querySelectorAll('#botoes button'))Object.assign(b.style,{border:'6px solid transparent',borderImage:`url(${botao}) 3 fill`,boxShadow:'none',background:'none',imageRendering:'pixelated'})}
 async function carregar(arq){
   const aviso=document.getElementById('vpack');
   aviso.textContent='Carregando...';
@@ -135,6 +159,7 @@ async function carregar(arq){
       const x=t*16,y=(2-row)*16;
       cx.fillStyle=/leaves/.test(achado)?'#1f3d14':'#000';cx.fillRect(x,y,16,16);cx.drawImage(q,x,y);ok++;
     }
+    menuMine(zip,caminhos);
     tex.needsUpdate=true;await extras(zip,caminhos);
     const esp=caminhos.find(c=>/(^|\/)textures\/items?\/iron_sword\.png$/.test(c));
     if(esp){const img=await zip.png(esp), c=itemCv.getContext('2d');c.imageSmoothingEnabled=false;c.clearRect(0,0,16,16);c.drawImage(img,0,0,img.width,img.width,0,0,16,16);itemTex.needsUpdate=true;montarEspada()}
@@ -183,6 +208,13 @@ async function extras(zip,caminhos){
   await pega('fundo',/creative_inventory\/tab_item_search\.png$/);await pega('scroller',/creative_inventory\/scroller\.png$/);
   for(let i=1;i<8;i++)for(const l of ['top','bottom'])for(const e of ['selected','unselected'])await pega(`tab_${l}_${e}_${i}`,new RegExp(`creative_inventory/tab_${l}_${e}_${i}\\.png$`));
   for(const [k,n] of Object.entries({t4:'oak_sign',t5:'redstone',t7:'compass_00',b1:'diamond_pickaxe',b2:'netherite_sword',b3:'golden_apple',b4:'iron_ingot',b5:'creeper_spawn_egg',P1:'wooden_pickaxe',P2:'stone_pickaxe',P4:'diamond_pickaxe',arco:'bow',capacete:'diamond_helmet',peitoral:'diamond_chestplate',calca:'diamond_leggings',bota:'diamond_boots'}))await pega(k,new RegExp(`textures/item/${n}\\.png$`));
+  IMG.cubos={};const acha1=async re=>{const p=caminhos.find(c=>re.test(c));return p&&await zip.png(p)};
+  const tela16=()=>{const c=document.createElement('canvas');c.width=c.height=16;const h=c.getContext('2d');h.imageSmoothingEnabled=false;return [c,h]};
+  const gt=await acha1(/textures\/block\/grass_block_top\.png$/),gs=await acha1(/textures\/block\/grass_block_side\.png$/);
+  if(gt&&gs){const [c,h]=tela16();h.drawImage(gt,0,0,16,16);h.globalCompositeOperation='multiply';h.fillStyle='#91bd59';h.fillRect(0,0,16,16);IMG.cubos.t3=[c,gs]}
+  const bau=await acha1(/textures\/entity\/chest\/normal\.png$/);
+  if(bau){const e=bau.width/64,[t,ht]=tela16(),[l,hl]=tela16();ht.drawImage(bau,14*e,0,14*e,14*e,0,0,16,16);
+    hl.drawImage(bau,14*e,14*e,14*e,5*e,0,0,16,6);hl.drawImage(bau,14*e,33*e,14*e,10*e,0,6,16,10);hl.fillStyle='#222';hl.fillRect(6,4,4,6);hl.fillStyle='#ccc';hl.fillRect(7,5,2,4);IMG.cubos.b7=[t,l]}
   texX.needsUpdate=true;dados.clear();for(const m of malhas.values())malhar(m.userData.cx,m.userData.cz);
 }
 function uvX(slot,u,v){return [(slot%64+.001+u*.998)/64,(63-(slot/64|0)+.001+v*.998)/64]}
@@ -734,13 +766,15 @@ function item(g,id,x,y){const K=4;g.save();g.setTransform(K,0,0,K,x*K,y*K+112);
       const [img,sx,sy]=face(t);g.setTransform(a*K,b*K,c*K,d*K,(x+e)*K,(y+h)*K+112);g.drawImage(img,sx,sy,16,16,0,0,16,16);g.fillStyle=`rgba(0,0,0,${sombra})`;g.fillRect(0,0,16,16)}
   }else{const img=id===ESP?itemCv:IMG[id];if(img)g.drawImage(img,0,0,img.width,img.width,0,0,16,16);else{g.fillStyle='#000';g.fillText(String(id).slice(0,3),1,10)}}
   g.restore()}
+function cubo(g,topo,lado,x,y){g.save();for(const [img,a,b,c,d,e,h,sombra] of [[topo,.5,.25,-.5,.25,8,0,0],[lado,.5,.25,0,.5,0,4,.2],[lado,.5,-.25,0,.5,8,8,.4]]){
+  g.setTransform(a*4,b*4,c*4,d*4,(x+e)*4,(y+h)*4+112);g.drawImage(img,0,0,img.width,img.width,0,0,16,16);g.fillStyle=`rgba(0,0,0,${sombra})`;g.fillRect(0,0,16,16)}g.restore()}
 const ICONES={t1:'bricks',t2:'cyan_wool',t3:'grass_block',t4:'oak_sign',t5:'redstone',t6:'bookshelf',t7:'compass_00',b1:'diamond_pickaxe',b2:'netherite_sword',b3:'golden_apple',b4:'iron_ingot',b5:'creeper_spawn_egg',b6:'command_block',b7:'chest'};
 const ABAX=[0,27,54,81,108,142,169],BX=[0,27,54,81,108,142,169];
 function desenhaCria(){const g=tinv.getContext('2d');g.imageSmoothingEnabled=false;g.setTransform(4,0,0,4,0,112);g.clearRect(0,-28,195,192);
   const aba1=(k,sel)=>{const topo=k[0]==='t',n=+k[1],x=ABAX[n-1],y=topo?-28:132,im=IMG['tab_'+(topo?'top':'bottom')+(sel?'_selected_':'_unselected_')+n];
     if(im)g.drawImage(im,x,y,26,32);else{g.fillStyle=sel?'#c6c6c6':'#8b8b8b';g.fillRect(x,y,26,32)}
     const id=nomeId[ICONES[k]]??(NOMES.findIndex(a=>a.join().includes(ICONES[k])));
-    if(IMG[k])g.drawImage(IMG[k],0,0,IMG[k].width,IMG[k].width,x+5,y+8,16,16);else if(id>=0){item(g,id,x+5,y+8);g.setTransform(4,0,0,4,0,112)}};
+    if(IMG.cubos?.[k]){cubo(g,...IMG.cubos[k],x+5,y+8);g.setTransform(4,0,0,4,0,112)}else if(IMG[k])g.drawImage(IMG[k],0,0,IMG[k].width,IMG[k].width,x+5,y+8,16,16);else if(id>=0){item(g,id,x+5,y+8);g.setTransform(4,0,0,4,0,112)}};
   for(const k in ICONES)if(k!==aba)aba1(k,false);
   if(IMG.fundo){const e=IMG.fundo.width/256;g.drawImage(IMG.fundo,0,0,195*e,136*e,0,0,195,136)}else{g.fillStyle='#c6c6c6';g.fillRect(0,0,195,136);g.fillStyle='#8b8b8b';for(let i=0;i<54;i++)g.fillRect(9+i%9*18,i<45?18+(i/9|0)*18:112,16,16)}
   aba1(aba,true);g.fillStyle='#404040';g.font='8px monospace';g.fillText('Search Items',8,13);
@@ -824,6 +858,9 @@ function estat(time){
   painel.position.set(0,-.22,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
 }
 const ritmo={ult:0,soma:0,n:0,desde:0,corte:0,bom:0};
+const auto=document.getElementById('autores');
+try{auto.checked=localStorage.getItem('autores')!=='0'}catch(e){}
+auto.onchange=()=>{try{localStorage.setItem('autores',auto.checked?'1':'0')}catch(e){}};
 function autoEscala(time,maximo){
   if(ritmo.ult&&time-ritmo.ult<200){ritmo.soma+=time-ritmo.ult;ritmo.n++}
   ritmo.ult=time;
@@ -833,6 +870,7 @@ function autoEscala(time,maximo){
     else if(++ritmo.bom>=5){ritmo.corte-=.05;ritmo.bom=0}
     ritmo.soma=ritmo.n=0;ritmo.desde=time}
   ritmo.corte=Math.max(0,Math.min(maximo-.35,ritmo.corte));
+  if(!auto.checked){ritmo.corte=0;ritmo.bom=0}
   return maximo-ritmo.corte}
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
