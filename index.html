@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v28)</h1>
+<h1>Torrão VR (v29)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -177,7 +177,7 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
-let lastFrame=0, grude=null, erro='';
+let lastFrame=0, erro='';
 const ESCALA=.75; // resolução do 3D: menor = mais FPS (1 = total)
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
@@ -207,19 +207,11 @@ function animate(){
   }
   inv.visible=L.arm.visible&&L.fist;
   if(inv.visible){
-    // abre reto e de frente; depois só acompanha o giro do pulso no plano da tela (nunca entorta em profundidade)
-    if(!grude)grude={t,a0:null,ang:0};
-    const v=L.now[1].clone().sub(L.now[0]), volta=a=>Math.atan2(Math.sin(a),Math.cos(a));
-    // espera a mão terminar de fechar antes de guardar a referência
-    if(t-grude.t>400&&Math.hypot(v.x,v.y)>.03){
-      const a=Math.atan2(v.y,v.x);if(grude.a0===null)grude.a0=a;
-      grude.ang+=volta(volta(a-grude.a0)-grude.ang)*(1-Math.exp(-dt/80));
-    }
-    const giro=new THREE.Quaternion().setFromAxisAngle(V().set(0,0,1),grude.ang);
-    inv.quaternion.copy(headQ).multiply(giro);inv.scale.setScalar(.8);
-    inv.position.set(.27,.04,0).applyQuaternion(inv.quaternion).add(L.arm.position);
+    // sempre reto, de frente e à direita da mão esquerda: segue a posição, ignora o giro do pulso
+    inv.quaternion.copy(headQ);inv.scale.setScalar(.8);
+    inv.position.set(.27,.04,0).applyQuaternion(headQ).add(L.arm.position);
     inv.updateMatrixWorld(true);
-  }else{grude=null;bagPage.visible=true;freePage.visible=false}
+  }else{bagPage.visible=true;freePage.visible=false}
   if(hud.visible)L.arm.updateMatrixWorld(true);
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
