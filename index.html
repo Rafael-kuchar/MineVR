@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v8)</h1>
+<h1>Torrão VR (v9)</h1>
 <p>Direita: soco quebra, polegar + médio coloca, pinça com o indicador escolhe o item. Esquerda: mostra a barra.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
@@ -60,9 +60,9 @@ function makeHand(sleeve){
     const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,vertexColors:true}));m.position.z=z;arm.add(m)};
   part(.07,.055,.11,.045,0xb9805c);part(.076,.061,.17,-.095,sleeve);
   // goal/now: posição, direção e mira, em relação à cabeça (ficam paradas se a mão sumir)
-  return {arm,goal:[V(),V(),V()],now:[V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0};
+  return {arm,dir:V(),goal:[V(),V(),V()],now:[V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0};
 }
-const L=makeHand(0x2f7f8f), R=makeHand(0x7a4fa3);
+const L=makeHand(0x2f7f8f), R=makeHand(0x2f7f8f);
 
 // Barra de itens na mão esquerda
 const hud=new THREE.Group();hud.visible=false;scene.add(hud);
@@ -80,25 +80,28 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
   new THREE.LineBasicMaterial({color:0xffffff,depthTest:false}));
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
+const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
 function animate(){
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
     h.now.forEach((v,i)=>v.lerp(h.goal[i],.35));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
-    h.arm.lookAt(h.now[1].clone().applyMatrix4(head.matrix));
+    const sh=shoulder(h);h.dir.copy(h.arm.position).sub(sh).normalize();
+    h.arm.lookAt(h.arm.position.clone().add(h.dir));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   hud.visible=L.arm.visible;
   if(hud.visible){
-    hud.position.copy(L.arm.position).add(V().set(0,.1,0).applyQuaternion(headQ.setFromRotationMatrix(head.matrix)));
+    hud.position.copy(L.arm.position).add(V().set(.176,0,.045).applyQuaternion(headQ.setFromRotationMatrix(head.matrix)));
     hud.quaternion.copy(headQ);hud.updateMatrixWorld(true);
   }
-  if(R.arm.visible&&!R.held){
-    // o laser parte de um "ombro" virtual e passa pela mão
-    const from=V().set(.18,-.25,.05).applyMatrix4(head.matrix);
-    const hand=R.now[2].clone().applyMatrix4(head.matrix);
-    aim(hand,from);
-    const lp=laser.geometry.attributes.position;lp.setXYZ(0,hand.x,hand.y,hand.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);lp.needsUpdate=true;laser.visible=true;
+  if(R.arm.visible){
+    R.arm.updateMatrixWorld(true);
+    const tip=R.arm.localToWorld(V().set(0,0,.1));
+    if(!R.held)aim(tip.clone().add(R.dir),tip,shoulder(R));
+    const lp=laser.geometry.attributes.position;
+    lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
+    lp.needsUpdate=true;laser.visible=true;
   }
   slots.forEach((b,i)=>b.scale.setScalar(i===hover?1.25:1));
   slots.forEach((b,i)=>b.material.color.set(i===type?0xffd23f:i===hover?0x35e0ff:0x1d2b36));
@@ -156,7 +159,7 @@ function track(img,P,time){
   const res=hands.detectForVideo(img,time);
   res.landmarks.forEach((lm,n)=>{
     // na câmera traseira (sem espelho) o rótulo vem invertido
-    const right=(res.handedness[n][0].categoryName==='Left')!==trocar;
+    const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
     handle(right?R:L,lm,P,time,right);
   });
   for(const h of [L,R]) if(time-h.seen>300){h.held=0;h.hist=[]}
@@ -177,10 +180,13 @@ function handle(h,lm,P,time,right){
   if(!g&&time-h.punchAt>500&&depth-near>.05&&depth>near*1.15){h.punchAt=time;h.hist=[];act(1)}
   else h.hist.push({t:time,z:depth});
 }
-function aim(point,origin){
+function aim(point,origin,back){
   const o=origin||V().setFromMatrixPosition(head.matrix);
   ray.set(o,point.clone().sub(o).normalize());
+  // a barra é testada desde o ombro, caso a ponta da mão já tenha passado dela
+  if(back)ray.ray.origin.copy(back),ray.ray.direction.copy(point).sub(back).normalize();
   const item=hud.visible?ray.intersectObjects(slots,false)[0]:null;
+  ray.set(o,point.clone().sub(o).normalize());
   hover=item?item.object.userData.slot:-1;
   target=item?null:ray.intersectObject(world)[0]||null;
   const hit=item||target;
