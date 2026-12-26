@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v24)</h1>
+<h1>Torrão VR (v25)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -177,7 +177,7 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
-let lastFrame=0, grude=null;
+let lastFrame=0, grude=null, erro='';
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
@@ -361,7 +361,7 @@ document.getElementById('go').onclick=async()=>{
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
     catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
-    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'});
+    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+(erro?' ERRO: '+erro:'')});
     const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
     hands=await HandLandmarker.createFromOptions(files,{runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.2,minHandPresenceConfidence:.15,minTrackingConfidence:.15,
       baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}});
@@ -378,8 +378,10 @@ document.getElementById('go').onclick=async()=>{
       if(view.camera){
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
-        if(time-last>90){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
-        animate();
+        try{
+          if(time-last>90){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
+          animate();
+        }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
       if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
       rt.scissorTest=true;
