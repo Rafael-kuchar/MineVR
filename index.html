@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v54)</h1>
+<h1>Torrão VR (v55)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
 <p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="256"></label></p>
@@ -412,7 +412,7 @@ function desenharVida(){
   for(let i=0;i<10;i++){pintar(i*8,'container');const resto=vida-i*2;if(resto>0)pintar(i*8,resto>1?'full':'half')}
   coracaoTex.needsUpdate=true}
 const espada=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({vertexColors:true}));
-espada.position.set(0,.02,.085);espada.rotation.y=-Math.PI/2;espada.visible=false;R.arm.add(espada);
+espada.position.set(0,.02,.085);espada.rotation.y=-Math.PI/2;espada.rotateZ(-Math.PI/4);espada.visible=false;R.arm.add(espada);
 function montarEspada(){
   const d=itemCv.getContext('2d').getImageData(0,0,16,16).data, t=.022, pos=[], cor=[];
   const base=new THREE.BoxGeometry(t,t,t*1.2).toNonIndexed(), P=base.attributes.position;
