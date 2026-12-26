@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v38)</h1>
+<h1>Torrão VR (v39)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox" checked> FSR 1</label></p>
@@ -197,7 +197,7 @@ function animate(){
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
-    h.now.forEach((v,i)=>v.lerp(h.goal[i],1-Math.exp(-dt/100)));
+    h.now.forEach((v,i)=>v.lerp(h.goal[i],1-Math.exp(-dt/60)));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
@@ -311,7 +311,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 // Cópia da imagem da câmera para o detector de mãos
 let prog,fbo,buf,vao;
 function initCopy(cam){
-  const k=192/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
@@ -475,7 +475,7 @@ document.getElementById('go').onclick=async()=>{
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
-          if(!ocupado&&time-last>90){last=time;rastrear(grab(binding.getCameraImage(view.camera)),view.projectionMatrix.slice(),time)}
+          if(!ocupado&&time-last>66){last=time;rastrear(grab(binding.getCameraImage(view.camera)),view.projectionMatrix.slice(),time)}
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
