@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v33)</h1>
+<h1>Torrão VR (v34)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -176,28 +176,23 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
   new THREE.LineBasicMaterial({color:0xffffff,depthTest:false}));
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
-const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
+const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.25,.05);
+  if(deitado)v.applyAxisAngle(new THREE.Vector3(0,0,1),-Math.PI/2); // tela girada por código
+  return v.applyMatrix4(head.matrix)};
 let lastFrame=0, erro='';
 let deitado=false;
-const mira=new THREE.Vector3(0,0,-1);
 const ESCALA=.75; // resolução do 3D: menor = mais FPS (1 = total)
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
-    // estabilização: parada filtra forte o tremor, movimento rápido responde quase direto
-    const k=THREE.MathUtils.clamp((h.now[0].distanceTo(h.goal[0])-.008)/.07,0,1);
-    const smooth=1-Math.exp(-dt/(45-25*k));
-    h.now.forEach((v,i)=>v.lerp(h.goal[i],smooth));
+    h.now.forEach((v,i)=>v.lerp(h.goal[i],1-Math.exp(-dt/100)));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
-    const fz=h.fz.clone();
-    const fx=h.fx.clone();fx.addScaledVector(fz,-fx.dot(fz)).normalize();
-    const q=new THREE.Quaternion().setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
-    if(!h.q)h.q=q.clone();
-    h.q.slerp(q,1-Math.exp(-dt/(45-25*THREE.MathUtils.clamp(h.q.angleTo(q)/.6,0,1))));
-    h.arm.quaternion.copy(headQ).multiply(h.q);
+    const fz=h.now[1].clone().sub(h.now[0]).normalize();
+    const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
+    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)).premultiply(headQ);
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
@@ -219,9 +214,8 @@ function animate(){
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
     const tip=R.arm.localToWorld(V().set(0,0,.1));
-    // raio na direção que a mão aponta (suavizado, porque a profundidade treme)
-    mira.lerp(V().set(0,0,1).applyQuaternion(R.arm.quaternion),1-Math.exp(-dt/30)).normalize();
-    if(!R.held)aim(tip.clone().add(mira),tip);
+    // raio na linha ombro -> mão
+    if(!R.held)aim(tip.clone().add(R.dir),tip);
     const lp=laser.geometry.attributes.position;
     lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
     lp.needsUpdate=true;laser.visible=true;
@@ -294,11 +288,7 @@ function handle(h,lm,w,P,time,right){
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
   [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
     h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
-  // direção da mão: pontos 3D do rastreador (metros), virados para onde o pulso aparece
-  const vista=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,-1),h.goal[0].clone().normalize());
-  const eixo=(a,b)=>new THREE.Vector3(w[a].x-w[b].x,w[b].y-w[a].y,w[b].z-w[a].z).applyQuaternion(vista).normalize();
-  h.fz=eixo(9,0);h.fx=eixo(5,17);
-  if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.q=null;h.arm.visible=true}
+  if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
   const nClosed=[8,12,16,20].filter(i=>far(i)<far(i-2)*1.05).length, closed=nClosed>=3;
