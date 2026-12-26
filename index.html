@@ -10,8 +10,8 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v17)</h1>
-<p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para ver a barra.</p>
+<h1>Torrão VR (v18)</h1>
+<p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
 <script type="module">
@@ -118,8 +118,10 @@ const flatMat=c=>new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide});
 const icons=[...Array(N)].map((_,i)=>{const g=geo.clone().scale(.028/S,.028/S,.018/S);
   for(let k=0;k<24;k++)g.attributes.uv.setX(k,(g.attributes.uv.getX(k)+i)/N);return g});
 const iconMat=new THREE.MeshBasicMaterial({map:tex,vertexColors:true});
+function cube(size,color){const g=new THREE.BoxGeometry(size*.94,size*.94,.008);
+  const m=new THREE.Mesh(g,flatMat(color));m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color:0x8b9096})));return m}
 function button(parent,list,x,y,size,pick){
-  const b=new THREE.Mesh(new THREE.CircleGeometry(size*.62,6),flatMat(0x24323d));
+  const b=cube(size,0x4a4d52);
   b.position.set(x,y,.004);b.userData.size=size;b.userData.pick=pick;parent.add(b);list.push(b);return b}
 function icon(b,id){
   if(id==null){if(b.userData.icon)b.userData.icon.visible=false;return}
@@ -128,31 +130,17 @@ function icon(b,id){
   b.userData.icon.scale.setScalar(b.userData.size/.06)}
 const barBtns=[], invBtns=[], barSlots=[], invSlots=[];
 function refresh(){for(const list of [barSlots,invSlots])list.forEach((b,i)=>icon(b,hot[i%9]))}
-function toggleInv(){
-  inv.visible=!inv.visible;if(!inv.visible)return;
-  bagPage.visible=true;freePage.visible=false;
-  const eyeAt=V().setFromMatrixPosition(head.matrix), f=V().set(0,0,-1).transformDirection(head.matrix);
-  f.y=0;f.normalize();inv.position.copy(eyeAt).addScaledVector(f,.7);inv.lookAt(eyeAt);inv.updateMatrixWorld(true)}
-for(let i=0;i<9;i++)barSlots.push(button(hud,barBtns,.022+i*.038,0,.034,()=>sel=i));
-const bag=button(hud,barBtns,.022+9*.038,0,.034,toggleInv);
-for(const y of [-.012,0,.012]){const l=new THREE.Mesh(new THREE.BoxGeometry(.022,.004,.016),flatMat(0xf4f7ee));l.position.y=y;bag.add(l)}
 // duas páginas: mochila e criativo
 const bagPage=new THREE.Group(), freePage=new THREE.Group();inv.add(bagPage,freePage);freePage.visible=false;
-for(const p of [bagPage,freePage]){const bg=new THREE.Mesh(new THREE.PlaneGeometry(.56,.5),flatMat(0x2b1e3a));bg.position.y=-.01;p.add(bg)}
+for(const p of [bagPage,freePage]){const bg=new THREE.Mesh(new THREE.PlaneGeometry(.56,.5),flatMat(0x2c2e31));bg.position.y=-.01;p.add(bg)}
 const col=i=>(i%9-4)*.056;
 const shape=(parent,w,h,x,y,c)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),flatMat(c));m.position.set(x,y,.006);parent.add(m);return m};
-// armadura (preparada, ainda sem itens)
-for(let i=0;i<4;i++){const m=new THREE.Mesh(new THREE.CircleGeometry(.025,6),flatMat(0x4a3a5e));m.position.set(-.22,.19-i*.046,.004);bagPage.add(m);
-  shape(bagPage,[.02,.026,.018,.024][i],[.012,.022,.024,.008][i],-.22,.19-i*.046,0x8d7ba6)}
-// mascote próprio: broto robô
-shape(bagPage,.11,.17,-.11,.12,0x17101f);
-shape(bagPage,.05,.05,-.11,.135,0xf2e3b3);shape(bagPage,.008,.01,-.122,.138,0x17101f);shape(bagPage,.008,.01,-.098,.138,0x17101f);
-shape(bagPage,.006,.022,-.11,.171,0x5fb85a);shape(bagPage,.022,.012,-.099,.182,0x5fb85a);
-shape(bagPage,.062,.045,-.11,.083,0xff8a3d);shape(bagPage,.016,.018,-.128,.052,0x8d7ba6);shape(bagPage,.016,.018,-.092,.052,0x8d7ba6);
-// criação 2x2 (preparada)
-for(const [x,y,z] of [[.03,.165,0],[.08,.165,0],[.03,.115,0],[.08,.115,0],[.21,.14,1]]){
-  const m=new THREE.Mesh(new THREE.CircleGeometry(z?.033:.027,6),flatMat(z?0x6a4f87:0x4a3a5e));m.position.set(x,y,.004);bagPage.add(m)}
-const tip=new THREE.Mesh(new THREE.CircleGeometry(.018,3),flatMat(0xff8a3d));tip.position.set(.142,.14,.006);bagPage.add(tip);
+// armadura e criação (preparadas, ainda sem itens)
+const slot=(x,y,size)=>{const m=cube(size,0x3d4045);m.position.set(x,y,.004);bagPage.add(m)};
+for(let i=0;i<4;i++){const x=-.22+i*.052;slot(x,.14,.048);
+  shape(bagPage,[.022,.028,.02,.026][i],[.012,.022,.024,.008][i],x,.14,0x777c83)}
+for(const [x,y] of [[.06,.168],[.11,.168],[.06,.118],[.11,.118],[.22,.143]])slot(x,y,.048);
+const tip=new THREE.Mesh(new THREE.CircleGeometry(.018,3),flatMat(0xff8a3d));tip.position.set(.165,.143,.006);bagPage.add(tip);
 for(let i=0;i<27;i++)icon(button(bagPage,invBtns,col(i),.015-Math.floor(i/9)*.055,.048,()=>{hot[sel]=store[i];refresh()}),store[i]);
 // criativo: abas por tipo de bloco
 const CATS=[[0,1,2,9,5,8],[3,4,6],[7,10,11]];
@@ -161,7 +149,6 @@ const pages=CATS.map((ids,c)=>{const g=new THREE.Group();g.visible=c===0;freePag
 CATS.forEach((ids,c)=>icon(button(freePage,invBtns,-.16+c*.16,.18,.07,()=>pages.forEach((g,k)=>g.visible=k===c)),ids[0]));
 for(const p of [bagPage,freePage]){
   for(let i=0;i<9;i++)invSlots.push(button(p,invBtns,col(i),-.17,.05,()=>sel=i));
-  const exit=button(p,invBtns,.23,-.232,.045,toggleInv);exit.material.color.set(0xd0453c);
 }
 const flip=()=>{freePage.visible=!freePage.visible;bagPage.visible=!freePage.visible};
 const toFree=button(bagPage,invBtns,.16,-.232,.05,flip);   // losango: criativo
@@ -201,7 +188,12 @@ function animate(){
       gap.setLength((MIN-dist)/2);R.arm.position.add(gap);L.arm.position.sub(gap);
     }
   }
-  hud.visible=L.arm.visible&&L.fist;
+  inv.visible=L.arm.visible&&L.fist;
+  if(inv.visible){
+    inv.quaternion.copy(headQ);inv.scale.setScalar(.8);
+    inv.position.copy(L.arm.position).add(V().set(.27,.04,0).applyQuaternion(headQ));
+    inv.updateMatrixWorld(true);
+  }else{bagPage.visible=true;freePage.visible=false}
   if(hud.visible)L.arm.updateMatrixWorld(true);
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
@@ -212,8 +204,8 @@ function animate(){
     lp.needsUpdate=true;laser.visible=true;
   }
   for(const list of [barBtns,invBtns])for(const b of list)b.scale.setScalar(b===hover?1.25:1);
-  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.color.set(i%9===sel?0xff8a3d:b===hover?0x35e0ff:0x24323d));
-  bag.material.color.set(bag===hover?0x35e0ff:0x24323d);
+  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.color.set(i%9===sel?0xff8a3d:b===hover?0x35e0ff:0x4a4d52));
+
 }
 
 // Estéreo com correção de lente
