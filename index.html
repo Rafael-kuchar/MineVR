@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v53)</h1>
+<h1>Torrão VR (v54)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
 <p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="256"></label></p>
@@ -647,6 +647,20 @@ function estat(time){
   painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
   painel.position.set(0,-.22,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
 }
+function separar(){
+  const MIN=.095, agora=performance.now();
+  if(!L.arm.visible||!R.arm.visible)return;
+  const lado=V().set(1,0,0);if(deitado)lado.applyAxisAngle(V().set(0,0,1),-Math.PI/2);lado.applyQuaternion(headQ);
+  const pontos=h=>[...Array(9)].map((_,i)=>V().set(0,0,-.18+i*.035).applyQuaternion(h.arm.quaternion).add(h.arm.position));
+  for(let volta=0;volta<4;volta++){
+    const a=pontos(L), b=pontos(R);let menor=9, gap=null;
+    for(const p of a)for(const q of b){const d=p.distanceTo(q);if(d<menor){menor=d;gap=q.clone().sub(p)}}
+    if(menor>=MIN)return;
+    const velha=[L,R].find(h=>agora-h.seen>700);
+    if(velha){velha.arm.visible=false;velha.det=velha.caixa=velha.tela=null;return}
+    if(menor<.02||R.arm.position.clone().sub(L.arm.position).dot(lado)<0)gap.copy(lado);
+    gap.setLength((MIN-menor)/2+.003);R.arm.position.add(gap);L.arm.position.sub(gap)}
+}
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
@@ -666,13 +680,7 @@ function animate(){
     h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
-  if(L.arm.visible&&R.arm.visible){
-    const gap=R.arm.position.clone().sub(L.arm.position), dist=gap.length(), MIN=.14;
-    if(dist<MIN){
-      if(dist<.001)gap.set(1,0,0).applyQuaternion(headQ);
-      gap.setLength((MIN-dist)/2);R.arm.position.add(gap);L.arm.position.sub(gap);
-    }
-  }
+  separar();
   inv.visible=!morreu&&L.arm.visible&&L.fist;
   verMorte();desenharVida();
   if(inv.visible){
