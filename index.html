@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v48)</h1>
+<h1>Torrão VR (v49)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, balance o punho para atacar. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
@@ -103,7 +103,7 @@ async function abrirZip(arq){
     return createImageBitmap(new Blob([b],{type:'image/png'}));
   }};
 }
-const PADRAO='all-assets-pack-26_4.zip';
+const PADRAO=['all-assets-pack-26.4.zip','all-assets-pack-26_4.zip','texturas.zip'];
 function guardado(arq){
   return new Promise((ok,falha)=>{
     const r=indexedDB.open('texturas',1);
@@ -153,8 +153,9 @@ document.getElementById('pack').onchange=async e=>{
 };
 (async()=>{
   let arq=await guardado().catch(()=>null);
-  if(!arq){const r=await fetch(PADRAO).catch(()=>null);if(r?.ok)arq=await r.blob()}
+  if(!arq)for(const nome of PADRAO){const r=await fetch(nome).catch(()=>null);if(r?.ok){arq=await r.blob();break}}
   if(arq)await carregar(arq);
+  else document.getElementById('vpack').textContent='Pacote não encontrado no site. Nomes aceitos: '+PADRAO.join(', ');
 })();
 const N=12, CH=16, Y0=-24, ALT=64;
 const mx=new THREE.Matrix4(), at=(x,y,z)=>new THREE.Vector3((x+.5)*S,(y+.5)*S,(z+.5)*S);
