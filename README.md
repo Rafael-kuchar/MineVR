@@ -1,1 +1,1 @@
-open https://github.io/rafael-kuchar/MineVR to play
+open https://rafael-kuchar.github.io/MineVR/ to play
