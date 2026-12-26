@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v60)</h1>
+<h1>Torrão VR (v61)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D máxima (baixa sozinha se o FPS cair): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
@@ -646,6 +646,17 @@ function estat(time){
   painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
   painel.position.set(0,-.22,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
 }
+const ritmo={ult:0,soma:0,n:0,desde:0,corte:0,bom:0};
+function autoEscala(time,maximo){
+  if(ritmo.ult&&time-ritmo.ult<200){ritmo.soma+=time-ritmo.ult;ritmo.n++}
+  ritmo.ult=time;
+  if(time-ritmo.desde>1000&&ritmo.n){
+    const media=ritmo.soma/ritmo.n;
+    if(media>36){ritmo.corte+=media>45?.15:.07;ritmo.bom=0}
+    else if(++ritmo.bom>=5){ritmo.corte-=.05;ritmo.bom=0}
+    ritmo.soma=ritmo.n=0;ritmo.desde=time}
+  ritmo.corte=Math.max(0,Math.min(maximo-.35,ritmo.corte));
+  return maximo-ritmo.corte}
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
