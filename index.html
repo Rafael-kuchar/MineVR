@@ -38,7 +38,7 @@ button:hover,button:active{outline:2px solid #fff}
 <p><label>Sua skin (.png):<br><input id="skin" type="file" accept="image/png"></label><br><span id="vskin"></span></p>
 </div>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
-<div id="versao">MineVR v63</div>
+<div id="versao">MineVR v64</div>
 <script>
 {const f=['O Torrão manda lembranças!','Antes eu era Torrão!','100% feito de torrão!','Cuidado com o torrão solto!','Torrão nunca morre!','Procure o Torrão!'];splash.textContent=f[Math.random()*f.length|0]}
 </script>
@@ -809,7 +809,8 @@ for(let i=0;i<36;i++)slotSurv(8+i%9*18,i<9?142:84+(Math.floor(i/9)-1)*18,()=>mov
 const face=new THREE.Mesh(new THREE.PlaneGeometry(18*U,18*U),new THREE.MeshBasicMaterial({map:btTex}));face.position.set((112-88)*U,(83-70)*U,.002);surv.add(face);
 slotSurv(104,62,()=>{if(!sobrevive())abrir(true)});
 abrir(false);
-const inicial=[...slots], qtd=new Map(), drops=[], numeros=new Map(), sobrevive=()=>window.regras?.modo==='Survival';
+const inicial=[...slots], qtd=new Map(), drops=[], numeros=new Map();
+function sobrevive(){return window.regras?.modo==='Survival'}
 function limparDrops(){for(const d of drops)scene.remove(d.o);drops.length=0}
 function iniciarModo(){
   limparDrops();qtd.clear();veste.clear();pego=null;sel=0;
