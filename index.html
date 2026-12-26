@@ -30,7 +30,7 @@ button:hover,button:active{outline:2px solid #fff}
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D máxima (baixa sozinha se o FPS cair): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label><br><label><input id="autores" type="checkbox" checked> Resolução automática</label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
-<p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label></p>
+<p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label><br><label><input id="semar" type="checkbox"> Desativar ARCore (celular sem suporte)</label></p>
 <p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
 <p><label>Carregar texturas (.zip ou .jar):<br><input id="pack" type="file" accept=".zip,.jar"></label><br><span id="vpack"></span></p>
 <p><label>Seed: <input id="seed" type="text" placeholder="vazio = aleatória"></label> <button id="novo" type="button">Gerar mapa</button></p>
@@ -1271,12 +1271,51 @@ function act(g){
   target=null;cursor.visible=false;
 }
 
+const semar=document.getElementById('semar');
+try{semar.checked=localStorage.getItem('semar')==='1'}catch(e){}
+semar.onchange=()=>{try{localStorage.setItem('semar',semar.checked?'1':'0')}catch(e){}};
+// imita a sessão do ARCore com giroscópio, acelerômetro e câmera comum
+async function sessaoSimples(){
+  const tocar=renderer.domElement;
+  await document.documentElement.requestFullscreen?.().catch(()=>{});
+  await screen.orientation?.lock?.('landscape').catch(()=>{});
+  navigator.wakeLock?.request('screen').catch(()=>{});
+  renderer.outputColorSpace=THREE.LinearSRGBColorSpace;renderer.setSize(innerWidth,innerHeight);
+  tocar.style.cssText='position:fixed;left:0;top:0;z-index:1;touch-action:none';document.body.append(tocar);
+  const video=document.createElement('video');video.muted=true;video.playsInline=true;
+  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});await video.play()}
+  catch(e){avisar('Sem câmera: as mãos não vão funcionar ('+e.message+')')}
+  const q=new THREE.Quaternion(),base=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),z=new THREE.Vector3(0,0,1),eu=new THREE.Euler(),M=new THREE.Matrix4(),rad=Math.PI/180;
+  addEventListener('deviceorientation',e=>{if(e.alpha===null)return;eu.set(e.beta*rad,e.alpha*rad,-e.gamma*rad,'YXZ');
+    q.setFromEuler(eu).multiply(base).multiply(new THREE.Quaternion().setFromAxisAngle(z,-(screen.orientation?.angle||0)*rad))});
+  // passos pelo acelerômetro: andar no lugar move o personagem
+  let media=9.8,alto=false,ultimo=0;
+  addEventListener('devicemotion',e=>{const a=e.accelerationIncludingGravity;if(!a||a.x===null)return;const v=Math.hypot(a.x,a.y,a.z),t=performance.now();media+=(v-media)*.05;
+    if(!alto&&v-media>1.4&&t-ultimo>280){alto=true;ultimo=t;steps.push(t)}else if(v<media)alto=false});
+  const ouvir={};tocar.addEventListener('pointerdown',()=>ouvir.selectstart?.());for(const n of ['pointerup','pointercancel'])tocar.addEventListener(n,()=>ouvir.selectend?.());
+  const tex=gl.createTexture(),cam=new THREE.PerspectiveCamera(),tamanho={width:640,height:480};
+  return {
+    layer:{framebuffer:null,get framebufferWidth(){return gl.drawingBufferWidth},get framebufferHeight(){return gl.drawingBufferHeight}},
+    binding:{getCameraImage(){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+      for(const [p,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,p,v);
+      renderer.resetState();return tex}},
+    updateRenderState(){},addEventListener(n,f){ouvir[n]=f},
+    async requestReferenceSpace(){return {}},
+    requestAnimationFrame(f){requestAnimationFrame(t=>{
+      const pronta=video.videoWidth>0;if(pronta){tamanho.width=video.videoWidth;tamanho.height=video.videoHeight}
+      const w=pronta?tamanho.width:innerWidth,h=pronta?tamanho.height:innerHeight,k=Math.tan(32.5*rad)/Math.max(w,h);
+      cam.aspect=w/h;cam.fov=2*Math.atan(k*h)/rad;cam.updateProjectionMatrix();
+      f(t,{getViewerPose:()=>({views:[{projectionMatrix:cam.projectionMatrix.elements,camera:pronta?tamanho:null,
+        transform:{matrix:M.makeRotationFromQuaternion(q).setPosition(0,1.5,0).elements}}]})})})}
+  };
+}
 document.getElementById('go').onclick=async()=>{
   try{
     // A sessão precisa ser pedida logo no toque
-    const session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['local-floor','camera-access']});
+    const sem=semar.checked, session=sem?await sessaoSimples():await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['local-floor','camera-access']});
     await gl.makeXRCompatible();
-    const layer=new XRWebGLLayer(session,gl,{framebufferScaleFactor:.5,antialias:false});
+    const layer=sem?session.layer:new XRWebGLLayer(session,gl,{framebufferScaleFactor:.5,antialias:false});
     session.updateRenderState({baseLayer:layer});
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
@@ -1296,7 +1335,7 @@ document.getElementById('go').onclick=async()=>{
       head.matrix.fromArray(view.transform.matrix);
       move(head.matrix.elements,time,tall);
       if(view.camera){
-        camOk=true; binding??=new XRWebGLBinding(session,gl);
+        camOk=true; binding??=sem?session.binding:new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
           colher();
@@ -1422,7 +1461,8 @@ X: resetar | T: ocultar ajuda`;
 };
 
 navigator.xr?.isSessionSupported('immersive-ar').then(ok=>{
-  msg.textContent=ok?'AR disponível. Deite o celular e toque no botão.':'Este Chrome diz que não há suporte a AR. Verifique o "Google Play Services para RA".'});
+  if(semar.checked)return;
+  msg.textContent=ok?'AR disponível. Deite o celular e toque no botão.':'Este Chrome diz que não há suporte a AR. Se o celular não tiver ARCore, marque “Desativar ARCore” nas Opções.'});
 if(!navigator.xr) msg.textContent=isSecureContext?'Este navegador não tem WebXR. Abra no Chrome para Android.':'A página precisa ser aberta por HTTPS.';
 </script>
 </body>
