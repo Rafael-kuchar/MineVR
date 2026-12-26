@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v29)</h1>
+<h1>Torrão VR (v30)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -178,6 +178,7 @@ cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
 let lastFrame=0, erro='';
+let deitado=false;
 const ESCALA=.75; // resolução do 3D: menor = mais FPS (1 = total)
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
@@ -208,8 +209,9 @@ function animate(){
   inv.visible=L.arm.visible&&L.fist;
   if(inv.visible){
     // sempre reto, de frente e à direita da mão esquerda: segue a posição, ignora o giro do pulso
-    inv.quaternion.copy(headQ);inv.scale.setScalar(.8);
-    inv.position.set(.27,.04,0).applyQuaternion(headQ).add(L.arm.position);
+    // com a tela girada por código (deitado), o painel leva o mesmo giro da câmera
+    inv.quaternion.copy(headQ);if(deitado)inv.rotateZ(-Math.PI/2);inv.scale.setScalar(.8);
+    inv.position.set(.27,.04,0).applyQuaternion(inv.quaternion).add(L.arm.position);
     inv.updateMatrixWorld(true);
   }else{bagPage.visible=true;freePage.visible=false}
   if(hud.visible)L.arm.updateMatrixWorld(true);
@@ -365,7 +367,7 @@ document.getElementById('go').onclick=async()=>{
       const pose=frame.getViewerPose(space); if(!pose)return;
       const view=pose.views[0], fw=layer.framebufferWidth, fh=layer.framebufferHeight;
       const tall=fh>fw, w=Math.round((tall?fh:fw)*ESCALA), h=Math.round((tall?fw:fh)*ESCALA);
-      quadMat.uniforms.rot.value=tall?1:0;
+      quadMat.uniforms.rot.value=tall?1:0;deitado=tall;
       head.matrix.fromArray(view.transform.matrix);
       move(head.matrix.elements,time,tall);
       if(view.camera){
