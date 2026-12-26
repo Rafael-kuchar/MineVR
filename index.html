@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v16)</h1>
+<h1>Torrão VR (v17)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para ver a barra.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
@@ -127,19 +127,48 @@ function icon(b,id){
   b.userData.icon.geometry=icons[id];b.userData.icon.visible=true;
   b.userData.icon.scale.setScalar(b.userData.size/.06)}
 const barBtns=[], invBtns=[], barSlots=[], invSlots=[];
-function refresh(){for(const list of [barSlots,invSlots])list.forEach((b,i)=>icon(b,hot[i]))}
+function refresh(){for(const list of [barSlots,invSlots])list.forEach((b,i)=>icon(b,hot[i%9]))}
 function toggleInv(){
   inv.visible=!inv.visible;if(!inv.visible)return;
+  bagPage.visible=true;freePage.visible=false;
   const eyeAt=V().setFromMatrixPosition(head.matrix), f=V().set(0,0,-1).transformDirection(head.matrix);
   f.y=0;f.normalize();inv.position.copy(eyeAt).addScaledVector(f,.7);inv.lookAt(eyeAt);inv.updateMatrixWorld(true)}
 for(let i=0;i<9;i++)barSlots.push(button(hud,barBtns,.022+i*.038,0,.034,()=>sel=i));
 const bag=button(hud,barBtns,.022+9*.038,0,.034,toggleInv);
 for(const y of [-.012,0,.012]){const l=new THREE.Mesh(new THREE.BoxGeometry(.022,.004,.016),flatMat(0xf4f7ee));l.position.y=y;bag.add(l)}
-inv.add(new THREE.Mesh(new THREE.PlaneGeometry(.54,.34),flatMat(0x2b1e3a)));
+// duas páginas: mochila e criativo
+const bagPage=new THREE.Group(), freePage=new THREE.Group();inv.add(bagPage,freePage);freePage.visible=false;
+for(const p of [bagPage,freePage]){const bg=new THREE.Mesh(new THREE.PlaneGeometry(.56,.5),flatMat(0x2b1e3a));bg.position.y=-.01;p.add(bg)}
 const col=i=>(i%9-4)*.056;
-for(let i=0;i<27;i++)icon(button(inv,invBtns,col(i),.11-Math.floor(i/9)*.058,.05,()=>{hot[sel]=store[i];refresh()}),store[i]);
-for(let i=0;i<9;i++)invSlots.push(button(inv,invBtns,col(i),-.08,.05,()=>sel=i));
-const exit=button(inv,invBtns,.23,-.14,.045,toggleInv);exit.material.color.set(0xd0453c);
+const shape=(parent,w,h,x,y,c)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),flatMat(c));m.position.set(x,y,.006);parent.add(m);return m};
+// armadura (preparada, ainda sem itens)
+for(let i=0;i<4;i++){const m=new THREE.Mesh(new THREE.CircleGeometry(.025,6),flatMat(0x4a3a5e));m.position.set(-.22,.19-i*.046,.004);bagPage.add(m);
+  shape(bagPage,[.02,.026,.018,.024][i],[.012,.022,.024,.008][i],-.22,.19-i*.046,0x8d7ba6)}
+// mascote próprio: broto robô
+shape(bagPage,.11,.17,-.11,.12,0x17101f);
+shape(bagPage,.05,.05,-.11,.135,0xf2e3b3);shape(bagPage,.008,.01,-.122,.138,0x17101f);shape(bagPage,.008,.01,-.098,.138,0x17101f);
+shape(bagPage,.006,.022,-.11,.171,0x5fb85a);shape(bagPage,.022,.012,-.099,.182,0x5fb85a);
+shape(bagPage,.062,.045,-.11,.083,0xff8a3d);shape(bagPage,.016,.018,-.128,.052,0x8d7ba6);shape(bagPage,.016,.018,-.092,.052,0x8d7ba6);
+// criação 2x2 (preparada)
+for(const [x,y,z] of [[.03,.165,0],[.08,.165,0],[.03,.115,0],[.08,.115,0],[.21,.14,1]]){
+  const m=new THREE.Mesh(new THREE.CircleGeometry(z?.033:.027,6),flatMat(z?0x6a4f87:0x4a3a5e));m.position.set(x,y,.004);bagPage.add(m)}
+const tip=new THREE.Mesh(new THREE.CircleGeometry(.018,3),flatMat(0xff8a3d));tip.position.set(.142,.14,.006);bagPage.add(tip);
+for(let i=0;i<27;i++)icon(button(bagPage,invBtns,col(i),.015-Math.floor(i/9)*.055,.048,()=>{hot[sel]=store[i];refresh()}),store[i]);
+// criativo: abas por tipo de bloco
+const CATS=[[0,1,2,9,5,8],[3,4,6],[7,10,11]];
+const pages=CATS.map((ids,c)=>{const g=new THREE.Group();g.visible=c===0;freePage.add(g);
+  ids.forEach((id,i)=>icon(button(g,invBtns,col(i),.09,.05,()=>{hot[sel]=id;refresh()}),id));return g});
+CATS.forEach((ids,c)=>icon(button(freePage,invBtns,-.16+c*.16,.18,.07,()=>pages.forEach((g,k)=>g.visible=k===c)),ids[0]));
+for(const p of [bagPage,freePage]){
+  for(let i=0;i<9;i++)invSlots.push(button(p,invBtns,col(i),-.17,.05,()=>sel=i));
+  const exit=button(p,invBtns,.23,-.232,.045,toggleInv);exit.material.color.set(0xd0453c);
+}
+const flip=()=>{freePage.visible=!freePage.visible;bagPage.visible=!freePage.visible};
+const toFree=button(bagPage,invBtns,.16,-.232,.05,flip);   // losango: criativo
+shape(toFree,.018,.018,0,0,0xffd23f).rotation.z=Math.PI/4;
+const back=button(freePage,invBtns,.16,-.232,.05,flip);
+const arrow=new THREE.Mesh(new THREE.CircleGeometry(.014,3),flatMat(0xf4f7ee));arrow.rotation.z=Math.PI;arrow.position.z=.006;back.add(arrow);
+const shown=b=>{for(let p=b.parent;p&&p!==inv;p=p.parent)if(!p.visible)return false;return true};
 refresh();
 
 // Laser e mira da mão direita
@@ -183,7 +212,7 @@ function animate(){
     lp.needsUpdate=true;laser.visible=true;
   }
   for(const list of [barBtns,invBtns])for(const b of list)b.scale.setScalar(b===hover?1.25:1);
-  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.color.set(i===sel?0xff8a3d:b===hover?0x35e0ff:0x24323d));
+  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.color.set(i%9===sel?0xff8a3d:b===hover?0x35e0ff:0x24323d));
   bag.material.color.set(bag===hover?0x35e0ff:0x24323d);
 }
 
@@ -259,7 +288,7 @@ function handle(h,lm,w,P,time,right){
   if(!right)return;
   const pinch=!h.fist&&!closed&&d(4,8)<palm*(h.held?.6:.35);
   if(pinch&&!h.held){const b=hover||(performance.now()-lastHoverAt<400?lastHover:null);
-    if(b&&(inv.visible?invBtns:barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}}
+    if(b&&(inv.visible?invBtns.filter(shown):barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}}
   h.held=pinch?1:0;
   h.z3=[...(h.z3||[]),depth].slice(-3);
   const z=[...h.z3].sort((a,b)=>a-b)[h.z3.length>>1], x=h.goal[0].x, y=h.goal[0].y;
@@ -281,7 +310,7 @@ function aim(point,origin){
   ray.far=4*S;
   target=ray.intersectObject(world)[0]||null;
   hover=null;let item=null;
-  const list=inv.visible?invBtns:hud.visible?barBtns:null;
+  const list=inv.visible?invBtns.filter(shown):hud.visible?barBtns:null;
   if(origin&&list){
     const marks=[seenAt(o),seenAt(target?target.point:ray.ray.at(2,V()))];
     let best=.09;
