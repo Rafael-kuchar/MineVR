@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v32)</h1>
+<h1>Torrão VR (v33)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -188,7 +188,7 @@ function animate(){
     if(!h.arm.visible)continue;
     // estabilização: parada filtra forte o tremor, movimento rápido responde quase direto
     const k=THREE.MathUtils.clamp((h.now[0].distanceTo(h.goal[0])-.008)/.07,0,1);
-    const smooth=1-Math.exp(-dt/(100-70*k));
+    const smooth=1-Math.exp(-dt/(45-25*k));
     h.now.forEach((v,i)=>v.lerp(h.goal[i],smooth));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
@@ -196,7 +196,7 @@ function animate(){
     const fx=h.fx.clone();fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     const q=new THREE.Quaternion().setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     if(!h.q)h.q=q.clone();
-    h.q.slerp(q,1-Math.exp(-dt/(100-70*THREE.MathUtils.clamp(h.q.angleTo(q)/.6,0,1))));
+    h.q.slerp(q,1-Math.exp(-dt/(45-25*THREE.MathUtils.clamp(h.q.angleTo(q)/.6,0,1))));
     h.arm.quaternion.copy(headQ).multiply(h.q);
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
@@ -220,7 +220,7 @@ function animate(){
     R.arm.updateMatrixWorld(true);
     const tip=R.arm.localToWorld(V().set(0,0,.1));
     // raio na direção que a mão aponta (suavizado, porque a profundidade treme)
-    mira.lerp(V().set(0,0,1).applyQuaternion(R.arm.quaternion),1-Math.exp(-dt/100)).normalize();
+    mira.lerp(V().set(0,0,1).applyQuaternion(R.arm.quaternion),1-Math.exp(-dt/30)).normalize();
     if(!R.held)aim(tip.clone().add(mira),tip);
     const lp=laser.geometry.attributes.position;
     lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
