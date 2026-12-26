@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v30)</h1>
+<h1>Torrão VR (v31)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -179,6 +179,7 @@ cross.renderOrder=9;cross.visible=false;scene.add(cross);
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
 let lastFrame=0, erro='';
 let deitado=false;
+const mira=new THREE.Vector3(0,0,-1);
 const ESCALA=.75; // resolução do 3D: menor = mais FPS (1 = total)
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
@@ -218,7 +219,9 @@ function animate(){
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
     const tip=R.arm.localToWorld(V().set(0,0,.1));
-    if(!R.held)aim(tip.clone().add(V().set(0,0,-1).applyQuaternion(headQ)),tip); // raio reto para a frente
+    // raio na direção que a mão aponta (suavizado, porque a profundidade treme)
+    mira.lerp(V().set(0,0,1).applyQuaternion(R.arm.quaternion),1-Math.exp(-dt/100)).normalize();
+    if(!R.held)aim(tip.clone().add(mira),tip);
     const lp=laser.geometry.attributes.position;
     lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
     lp.needsUpdate=true;laser.visible=true;
@@ -441,7 +444,9 @@ X: resetar | T: ocultar ajuda`;
     const P=cam.projectionMatrix.elements, u=X/D0, v=Y/D0, m=.09/D, lado=right?-1:1;
     const pt=(du=0,dv=0,dz=0)=>({x:((u+du)*P[0]+1)/2,y:(1-(v+dv)*P[5])/2,z:dz*P[0]/(2*D)});
     const lm=Array.from({length:21},()=>pt());
-    lm[9]=pt(0,m,.06);lm[5]=pt(lado*m*.28,m,.06);lm[17]=pt(-lado*m*.28,m,.06);
+    // a direita aponta para a frente; a esquerda fica em pé
+    const z=right?.09:.06, du=right?-u*z/(D+z):0, dv=right?-v*z/(D+z):m, meia=m*(right?.385:.28);
+    lm[9]=pt(du,dv,z);lm[5]=pt(du+lado*meia,dv,z);lm[17]=pt(du-lado*meia,dv,z);
     lm[4]=pt(lado*m,m*.5);lm[8]=pinca?lm[4]:pt(lado*m*.3,m*1.8,.06);
     const w=Array.from({length:21},()=>({x:0,y:0,z:0}));
     for(const i of [8,12,16,20]){w[i-2].y=1;w[i].y=fechada?.5:2}
