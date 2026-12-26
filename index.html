@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v40)</h1>
+<h1>Torrão VR (v41)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox" checked> FSR 1</label></p>
@@ -200,7 +200,7 @@ function animate(){
     if(!h.arm.visible)continue;
     // prevê onde a mão está agora (parada não adianta nada, para não tremer)
     const adianta=V();
-    if(h.vel&&h.vel.length()>.00012)adianta.copy(h.vel).multiplyScalar(Math.min(t-h.seen,180)*PREVER).clampLength(0,.08);
+    if(h.vel&&t-h.seen<250&&h.vel.length()>.00012)adianta.copy(h.vel).multiplyScalar(Math.min(t-h.seen,180)*PREVER).clampLength(0,.08);
     h.now.forEach((v,i)=>v.lerp(h.goal[i].clone().add(adianta),1-Math.exp(-dt/40)));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
@@ -315,7 +315,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 // Cópia da imagem da câmera para o detector de mãos
 let prog,fbo,buf,vao;
 function initCopy(cam){
-  const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
