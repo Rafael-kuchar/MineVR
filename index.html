@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Torrão VR</title>
+<style>
+body{margin:0;background:#173b45;color:#f4f7ee;font:17px/1.5 system-ui,sans-serif;padding:24px;max-width:40em}
+button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14e;color:#173b45}
+</style>
+</head>
+<body>
+<h1>Torrão VR</h1>
+<p>Polegar + indicador quebra. Polegar + médio coloca. Polegar + anelar troca o bloco.</p>
+<button id="go">Entrar no modo Cardboard</button>
+<p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import {FilesetResolver,HandLandmarker} from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+THREE.ColorManagement.enabled=false;
+const msg=document.getElementById('msg'), S=0.25, W=320, H=240;
+const renderer=new THREE.WebGLRenderer(), gl=renderer.getContext();
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9fd8e8);
+scene.add(new THREE.HemisphereLight(0xffffff,0x556655,3));
+
+// Mundo
+const geo=new THREE.BoxGeometry(S,S,S), edges=new THREE.EdgesGeometry(geo);
+const mats=[0x6aa84f,0x8a5a3b,0x8d99a6,0xe0b84c,0xc8553d].map(c=>new THREE.MeshLambertMaterial({color:c}));
+const line=new THREE.LineBasicMaterial({color:0x223322});
+const blocks=new THREE.Group(); scene.add(blocks);
+function add(p,m){const b=new THREE.Mesh(geo,mats[m]);b.position.copy(p);b.add(new THREE.LineSegments(edges,line));blocks.add(b);b.updateMatrixWorld()}
+for(let x=-8;x<8;x++)for(let z=-8;z<8;z++){
+  const h=Math.max(0,Math.round(Math.sin(x*.6)+Math.cos(z*.5)));
+  add(new THREE.Vector3((x+.5)*S,-S/2,(z+.5)*S),0);
+  if(Math.hypot(x,z)>5) for(let y=0;y<h;y++) add(new THREE.Vector3((x+.5)*S,(y+.5)*S,(z+.5)*S),1+y);
+}
+const cursor=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0xffffff}));
+cursor.scale.setScalar(1.06); scene.add(cursor);
+const joints=[...Array(21)].map(()=>{const s=new THREE.Mesh(new THREE.SphereGeometry(.009,8,6),new THREE.MeshBasicMaterial({color:0xffd6b0}));s.visible=false;scene.add(s);return s});
+
+// Estéreo com correção de lente
+const head=new THREE.Object3D(); head.matrixAutoUpdate=false;
+const eye=new THREE.PerspectiveCamera(90,1,.02,50);
+let rt;
+const quadMat=new THREE.ShaderMaterial({uniforms:{t:{value:null}},
+vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+fragmentShader:`uniform sampler2D t;varying vec2 v;void main(){
+float side=step(.5,v.x);vec2 p=vec2(v.x*2.-side,v.y)*2.-1.;
+float r=dot(p,p);p*=1.+.18*r+.12*r*r;vec2 q=p*.5+.5;
+if(q.x<0.||q.x>1.||q.y<0.||q.y>1.)gl_FragColor=vec4(0,0,0,1);
+else gl_FragColor=texture2D(t,vec2((q.x+side)*.5,q.y));}`});
+const quad=new THREE.Scene(); quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),quadMat));
+const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+
+// Cópia da imagem da câmera para o detector de mãos
+let prog,fbo,buf,vao; const pixels=new Uint8ClampedArray(W*H*4);
+function initCopy(){
+  const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
+  prog=gl.createProgram();
+  gl.attachShader(prog,sh(gl.VERTEX_SHADER,`#version 300 es
+  out vec2 v;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);v=vec2(p.x,1.-p.y);gl_Position=vec4(p*2.-1.,0,1);}`));
+  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,`#version 300 es
+  precision mediump float;uniform sampler2D t;in vec2 v;out vec4 c;void main(){c=texture(t,v);}`));
+  gl.linkProgram(prog); vao=gl.createVertexArray();
+  buf=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,buf);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W,H);
+  fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,buf,0);
+}
+function grab(tex){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,W,H);
+  gl.disable(gl.SCISSOR_TEST);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
+  gl.useProgram(prog);gl.bindVertexArray(vao);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.drawArrays(gl.TRIANGLES,0,3);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  gl.bindVertexArray(null);renderer.resetState();
+  return new ImageData(pixels,W,H);
+}
+
+// Mãos e gestos
+let hands, held=0, type=1, target=null, seen=0;
+const ray=new THREE.Raycaster();
+function track(img,P,time){
+  const L=hands.detectForVideo(img,time).landmarks[0];
+  if(!L){if(time-seen>300){joints.forEach(j=>j.visible=false);held=0}return}
+  seen=time;
+  const d=(a,b)=>Math.hypot((L[a].x-L[b].x)*2/P[0],(L[a].y-L[b].y)*2/P[5]);
+  const palm=d(0,9), depth=.09/palm;
+  L.forEach((l,i)=>{const z=depth+l.z*.3;
+    joints[i].position.set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z).applyMatrix4(head.matrix);
+    joints[i].visible=true});
+  const g=[8,12,16].findIndex(f=>d(4,f)<palm*(held?.45:.3))+1;
+  if(!g) aim(joints[8].position);
+  if(g&&!held) act(g);
+  held=g;
+}
+function aim(point){
+  const o=new THREE.Vector3().setFromMatrixPosition(head.matrix);
+  ray.set(o,point.clone().sub(o).normalize());
+  target=ray.intersectObjects(blocks.children,false)[0]||null;
+  cursor.visible=!!target; if(target)cursor.position.copy(target.object.position);
+}
+function act(g){
+  if(g===3){type=(type+1)%mats.length;cursor.material.color.copy(mats[type].color);return}
+  if(!target)return;
+  if(g===1)blocks.remove(target.object);
+  else add(target.object.position.clone().addScaledVector(target.face.normal,S),type);
+  target=null;cursor.visible=false;
+}
+
+document.getElementById('go').onclick=async()=>{
+  try{
+    // A sessão precisa ser pedida logo no toque
+    const session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['local-floor','camera-access']});
+    await gl.makeXRCompatible();
+    const layer=new XRWebGLLayer(session,gl);
+    session.updateRenderState({baseLayer:layer});
+    let space, noFloor=false, camOk=false, binding=null;
+    try{space=await session.requestReferenceSpace('local-floor')}
+    catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
+    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'});
+    const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    hands=await HandLandmarker.createFromOptions(files,{runningMode:'VIDEO',numHands:1,
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}});
+    initCopy(); renderer.resetState();
+    let n=0;
+    session.requestAnimationFrame(function loop(time,frame){
+      session.requestAnimationFrame(loop);
+      const pose=frame.getViewerPose(space); if(!pose)return;
+      const view=pose.views[0], w=layer.framebufferWidth, h=layer.framebufferHeight;
+      head.matrix.fromArray(view.transform.matrix);
+      if(view.camera){
+        camOk=true; binding??=new XRWebGLBinding(session,gl);
+        if(n++%3===0) track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time);
+      } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
+      if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
+      rt.scissorTest=true;
+      for(const side of [0,1]){
+        rt.viewport.set(side*w/2,0,w/2,h);rt.scissor.copy(rt.viewport);
+        renderer.setRenderTarget(rt);
+        eye.aspect=w/2/h;eye.updateProjectionMatrix();
+        head.matrix.decompose(eye.position,eye.quaternion,eye.scale);
+        eye.translateX(side?.032:-.032);
+        renderer.render(scene,eye);
+      }
+      renderer.setRenderTarget(null);
+      renderer.state.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+      renderer.setViewport(0,0,w/renderer.getPixelRatio(),h/renderer.getPixelRatio());
+      renderer.render(quad,flat);
+    });
+    session.addEventListener('select',()=>act(1)); // botão do Cardboard
+  }catch(e){msg.textContent='Não foi possível iniciar: '+e.message+'. Use o Chrome em um Android com ARCore, por HTTPS.'}
+};
+navigator.xr?.isSessionSupported('immersive-ar').then(ok=>{
+  msg.textContent=ok?'AR disponível. Deite o celular e toque no botão.':'Este Chrome diz que não há suporte a AR. Verifique o "Google Play Services para RA".'});
+if(!navigator.xr) msg.textContent=isSecureContext?'Este navegador não tem WebXR. Abra no Chrome para Android.':'A página precisa ser aberta por HTTPS.';
+</script>
+</body>
+</html>
