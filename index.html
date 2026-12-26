@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v31)</h1>
+<h1>Torrão VR (v32)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -192,8 +192,8 @@ function animate(){
     h.now.forEach((v,i)=>v.lerp(h.goal[i],smooth));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
-    const fz=h.now[1].clone().sub(h.now[0]).normalize();
-    const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
+    const fz=h.fz.clone();
+    const fx=h.fx.clone();fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     const q=new THREE.Quaternion().setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     if(!h.q)h.q=q.clone();
     h.q.slerp(q,1-Math.exp(-dt/(100-70*THREE.MathUtils.clamp(h.q.angleTo(q)/.6,0,1))));
@@ -294,6 +294,10 @@ function handle(h,lm,w,P,time,right){
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
   [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
     h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
+  // direção da mão: pontos 3D do rastreador (metros), virados para onde o pulso aparece
+  const vista=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,-1),h.goal[0].clone().normalize());
+  const eixo=(a,b)=>new THREE.Vector3(w[a].x-w[b].x,w[b].y-w[a].y,w[b].z-w[a].z).applyQuaternion(vista).normalize();
+  h.fz=eixo(9,0);h.fx=eixo(5,17);
   if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.q=null;h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
@@ -450,6 +454,10 @@ X: resetar | T: ocultar ajuda`;
     lm[4]=pt(lado*m,m*.5);lm[8]=pinca?lm[4]:pt(lado*m*.3,m*1.8,.06);
     const w=Array.from({length:21},()=>({x:0,y:0,z:0}));
     for(const i of [8,12,16,20]){w[i-2].y=1;w[i].y=fechada?.5:2}
+    const volta=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,-1),new THREE.Vector3(u,v,-1).normalize()).invert();
+    const poe=(i,x,y,z)=>{const p=new THREE.Vector3(x,y,z).applyQuaternion(volta);w[i]={x:p.x,y:-p.y,z:-p.z}};
+    const frente=right?[0,0,-.09]:[0,.09,0];
+    poe(9,...frente);poe(5,frente[0]+lado*.035,frente[1],frente[2]);poe(17,frente[0]-lado*.035,frente[1],frente[2]);
     handle(h,lm,w,P,time,right);
   }
   renderer.setAnimationLoop(()=>{
