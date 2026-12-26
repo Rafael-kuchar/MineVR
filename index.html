@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v42)</h1>
+<h1>Torrão VR (v43)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
@@ -122,7 +122,7 @@ function makeHand(sleeve){
     const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,vertexColors:true}));m.position.z=z;arm.add(m)};
   part(.07,.055,.11,.045,0xb9805c);part(.076,.061,.17,-.095,sleeve);
   // goal/now: posição, direção e mira, em relação à cabeça (ficam paradas se a mão sumir)
-  return {arm,dir:V(),goal:[V(),V(),V(),V()],now:[V(),V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0,fist:false,flips:0,vel:V(),ult:V(),q:new THREE.Quaternion(),prof:0,bruta:0,dp:0};
+  return {arm,dir:V(),goal:[V(),V(),V(),V()],now:[V(),V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0,fist:false,flips:0,vel:V(),ult:V(),q:new THREE.Quaternion(),prof:0,det:null,acum:{x:0,y:0},trilha:[],caixa:null,quando:0,passo:33,alvo:0};
 }
 const L=makeHand(0x2f7f8f), R=makeHand(0x2f7f8f);
 
@@ -213,15 +213,15 @@ const tela=document.createElement('canvas');tela.width=640;tela.height=40;
 const telaTex=new THREE.CanvasTexture(tela);telaTex.generateMipmaps=false;telaTex.minFilter=THREE.LinearFilter;
 const painel=new THREE.Mesh(new THREE.PlaneGeometry(.64,.04),new THREE.MeshBasicMaterial({map:telaTex,depthTest:false}));
 painel.renderOrder=10;painel.visible=false;scene.add(painel);
-const est={q:0,n:0,ia:0,atraso:0,t:0,texto:''};
+const est={q:0,n:0,ia:0,c:0,atraso:0,t:0,texto:''};
 function estat(time){
   est.q++;
   const s=(time-est.t)/1000;
   if(s>=1){
     const n=est.n||1;
-    est.texto=`${Math.round(est.q/s)} FPS · mãos ${Math.round(est.n/s)}/s · IA ${Math.round(est.ia/n)} ms · atraso ${Math.round(est.atraso/n)} ms · ${modo}`;
+    est.texto=`${Math.round(est.q/s)} FPS · mãos ${Math.round(est.c/s)}/s ${Math.round(est.atraso/(est.c||1))}ms · IA ${Math.round(est.n/s)}/s ${Math.round(est.ia/n)}ms · ${modo}`;
     const c=tela.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,640,40);c.fillStyle='#fff';c.font='20px monospace';c.fillText(est.texto,8,27,624);telaTex.needsUpdate=true;
-    Object.assign(est,{q:0,n:0,ia:0,atraso:0,t:time});
+    Object.assign(est,{q:0,n:0,ia:0,c:0,atraso:0,t:time});
   }
   painel.visible=document.getElementById('fps').checked;
   painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
@@ -232,11 +232,11 @@ function animate(){
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
-    // prevê onde a mão está agora (parada não adianta nada, para não tremer)
-    const idade=t-h.seen, ganho=THREE.MathUtils.clamp((h.vel.length()-.08)/.25,0,1);
-    tA.copy(h.vel).multiplyScalar(idade<220?Math.min(idade+25,130)/1000*ganho*PREVER:0).clampLength(0,.12);
+    // cobre o pequeno atraso do último quadro da câmera (parada não adianta nada, para não tremer)
+    const idade=t-h.quando, ganho=THREE.MathUtils.clamp((h.vel.length()-.08)/.25,0,1);
+    tA.copy(h.vel).multiplyScalar(idade<300?Math.min(idade+20,140)/1000*ganho*PREVER:0).clampLength(0,.08);
     // mão sumida: volta a ficar parada em relação à cabeça
-    tQ.identity();if(idade>250)tQ.copy(h.q).invert().premultiply(headQ);
+    tQ.identity();if(t-h.seen>800)tQ.copy(h.q).invert().premultiply(headQ);
     const k=1-Math.exp(-dt/14);
     h.now.forEach((v,i)=>v.lerp(tB.copy(h.goal[i]).applyQuaternion(tQ).add(tA),k));
     h.arm.position.setFromMatrixPosition(head.matrix).add(h.now[0]);
@@ -350,7 +350,8 @@ const quad=new THREE.Scene(); quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2,
 const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 
 // Cópia da imagem da câmera para o detector de mãos
-let prog,fbo,buf,vao,pbo,espera=null;
+let prog,fbo,buf,vao,pbos,livres,timer=0;
+const fila=[];
 function initCopy(cam){
   const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
@@ -364,37 +365,42 @@ function initCopy(cam){
   buf=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,buf);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W,H);
   fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,buf,0);
-  pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,W*H*4,gl.STREAM_READ);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  pbos=[0,1,2,3].map(()=>{const p=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,p);gl.bufferData(gl.PIXEL_PACK_BUFFER,W*H*4,gl.STREAM_READ);return p});
+  livres=[...pbos];gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
 }
 function grab(tex,pronto){
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,W,H);
   gl.disable(gl.SCISSOR_TEST);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
   gl.useProgram(prog);gl.bindVertexArray(vao);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
   gl.drawArrays(gl.TRIANGLES,0,3);
-  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  const pbo=livres.pop();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
   const fim=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
   gl.bindVertexArray(null);renderer.resetState();
-  const colher=()=>{
-    if(espera!==colher)return;
-    const r=gl.clientWaitSync(fim,0,0);
-    if(r===gl.TIMEOUT_EXPIRED){setTimeout(colher,2);return}
-    espera=null;gl.deleteSync(fim);
-    if(r===gl.WAIT_FAILED){ocupado=false;return}
+  fila.push({fim,pbo,pronto});
+  timer||=setTimeout(vigiar,1);
+}
+function vigiar(){timer=0;colher();if(fila.length)timer=setTimeout(vigiar,2)}
+function colher(){
+  while(fila.length){
+    const {fim,pbo,pronto}=fila[0], r=gl.clientWaitSync(fim,0,0);
+    if(r===gl.TIMEOUT_EXPIRED)return;
+    fila.shift();gl.deleteSync(fim);livres.push(pbo);
+    if(r===gl.WAIT_FAILED)continue;
     try{
       if(!pixels.byteLength)pixels=new Uint8ClampedArray(W*H*4);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,pixels);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
       pronto();
     }catch(e){erro||=e.stack||String(e);ocupado=false}
-  };
-  espera=colher;setTimeout(colher,1);
+  }
 }
+function soltar(){for(const f of fila){gl.deleteSync(f.fim);livres.push(f.pbo)}fila.length=0}
 
 // Gestos
 let hands, type=1, target=null, hover=null;
 const ray=new THREE.Raycaster(), headQ=new THREE.Quaternion();
 const trocar=new URLSearchParams(location.search).has('trocar');
 const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const CODIGO_WORKER=`let um,dois,duas=false,n=0,perdas=0;
+const CODIGO_WORKER=`let um,dois,duas=false,ult=0,perdas=0;
 onmessage=async({data})=>{
   try{
     if(data.opcoes){const v=await import(data.lib+'/vision_bundle.mjs'), f=await v.FilesetResolver.forVisionTasks(data.lib+'/wasm');
@@ -402,8 +408,9 @@ onmessage=async({data})=>{
       postMessage({pronto:true});
       try{um=await v.HandLandmarker.createFromOptions(f,{...data.opcoes,numHands:1})}catch(e){}
       return}
-    // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 8)
-    const sonda=!!um&&!duas&&++n%8===0, ambos=!um||duas||sonda, t0=performance.now();
+    // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 0,7 s)
+    const sonda=!!um&&!duas&&data.time-ult>700;if(sonda)ult=data.time;
+    const ambos=!um||duas||sonda, t0=performance.now();
     const r=(ambos?dois:um).detectForVideo(new ImageData(new Uint8ClampedArray(data.buf),data.w,data.h),data.time);
     if(r.landmarks.length>1){duas=true;perdas=0}else if(duas&&++perdas>=4)duas=false;
     const res=sonda&&r.landmarks.length<2?null:{landmarks:r.landmarks,handedness:r.handedness,worldLandmarks:r.worldLandmarks};
@@ -412,12 +419,12 @@ onmessage=async({data})=>{
 };`;
 let ocupado=false, modo='';
 function receber({res,P,q,time,ms}){
-  est.n++;est.ia+=ms;est.atraso+=performance.now()-time;
+  est.n++;est.ia+=ms;
   if(res)processar(res,P,time,new THREE.Quaternion().fromArray(q));
 }
 // o rastreamento roda num Worker (GPU ou CPU) para não segurar o desenho; se o celular recusar, roda como antes
 async function criarRastreador(opcoes,session){
-  ocupado=false;espera=null;
+  ocupado=false;soltar();ant=ultimo=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
   const cpu={...opcoes,baseOptions:{...opcoes.baseOptions,delegate:'CPU'}};
   let falhou='';
   for(const o of document.getElementById('cpu').checked?[cpu]:[opcoes,cpu]){
@@ -433,18 +440,64 @@ async function criarRastreador(opcoes,session){
       worker.onmessage=({data})=>{
         ocupado=false;
         if(data.erro){erro||=data.erro;return}
-        if(data.buf)pixels=new Uint8ClampedArray(data.buf);
         try{receber(data)}catch(e){erro||=e.stack||String(e)}
       };
       worker.onerror=e=>{ocupado=false;erro||=e.message};
       session.addEventListener('end',()=>worker.terminate());
       modo=o.baseOptions.delegate;
-      return (P,q,time)=>{const b=pixels.buffer;worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
+      return (P,q,time)=>{const b=pixels.slice().buffer;worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
     }catch(e){worker?.terminate();falhou=e.message}
   }
   modo='sem Worker ('+falhou+')';
   hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),opcoes);
   return (P,q,time)=>{const t0=performance.now(), res=hands.detectForVideo(new ImageData(pixels,W,H),time);ocupado=false;receber({res,P,q,time,ms:performance.now()-t0})};
+}
+// fluxo óptico: segue a palma na imagem da câmera em todo quadro, entre uma leitura da IA e outra
+let ant=null, ultimo=null;
+function reduz(src,w,h,p){const W2=w>>1,H2=h>>1,o=new Uint8Array(W2*H2),c=p>1?1:0;
+  for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){const i=(y*2*w+x*2)*p+c;o[y*W2+x]=(src[i]+src[i+p]+src[i+w*p]+src[i+w*p+p])>>2}
+  return {d:o,w:W2,h:H2}}
+const va=new Float32Array(144), vb=new Float32Array(144);
+function custo(A,B,cx,cy,rx,ry,dx,dy){ // diferença média, ignorando mudança de luz
+  let ma=0,mb=0,n=0;
+  for(let j=0;j<12;j++){const y=Math.round(cy+(j/5.5-1)*ry), ya=Math.max(0,Math.min(A.h-1,y))*A.w, yb=Math.max(0,Math.min(B.h-1,y+dy))*B.w;
+    for(let i=0;i<12;i++,n++){const x=Math.round(cx+(i/5.5-1)*rx);
+      ma+=va[n]=A.d[ya+Math.max(0,Math.min(A.w-1,x))];mb+=vb[n]=B.d[yb+Math.max(0,Math.min(B.w-1,x+dx))]}}
+  let s=0;const m=(ma-mb)/144;for(let k=0;k<144;k++)s+=Math.abs(va[k]-vb[k]-m);
+  return s/144;
+}
+function fluxo(a,b,c){
+  let best=1e9,bx=0,by=0;
+  for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){
+    const k=custo(a[1],b[1],c.x/2,c.y/2,c.rx/2,c.ry/2,dx,dy)+.2*(Math.abs(dx)+Math.abs(dy));
+    if(k<best){best=k;bx=dx;by=dy}}
+  if(Math.abs(bx)===8||Math.abs(by)===8)return null;
+  const f=(dx,dy)=>custo(a[0],b[0],c.x,c.y,c.rx,c.ry,dx,dy);
+  let x=bx*2,y=by*2,m=f(x,y);
+  for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){const k=f(bx*2+i,by*2+j);if(k<m){m=k;x=bx*2+i;y=by*2+j}}
+  if(m>28)return null; // não achou a mão com segurança
+  const sub=(e,d)=>{const q=e-2*m+d;return q>0?Math.max(-.5,Math.min(.5,(e-d)/(2*q))):0};
+  return {x:x+sub(f(x-1,y),f(x+1,y)), y:y+sub(f(x,y-1),f(x,y+1))};
+}
+function quadro(m,rastrear){
+  const a=reduz(pixels,W,H,4), cur=[a,reduz(a.d,a.w,a.h,1)];
+  for(const h of [L,R]){
+    const c=h.caixa;
+    if(c&&ant){const d=fluxo(ant,cur,c);if(d){c.x+=d.x;c.y+=d.y;h.acum.x+=d.x/a.w;h.acum.y+=d.y/a.h}}
+    h.trilha.push([m.t,h.acum.x,h.acum.y]);if(h.trilha.length>90)h.trilha.shift();
+    if(h.det&&h.arm.visible)aplica(h,m);
+  }
+  ant=cur;ultimo=m;est.c++;est.atraso+=performance.now()-m.t;
+  if(!ocupado){ocupado=true;rastrear(m.P,m.q.toArray(),m.t)}
+}
+function aplica(h,m){
+  const {p,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
+  h.prof+=(h.alvo-h.prof)*(nova?1:.5);
+  const pt=p.map(([u,v,lz])=>{const z=h.prof*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z).applyQuaternion(m.q)});
+  if(nova)h.vel.set(0,0,0);else if(s>0)h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5);
+  const a=nova?1:alfa(s>0?s:.033,4+30*h.vel.length());
+  h.goal.forEach((g,i)=>g.lerp(pt[i],a));
+  h.ult.copy(pt[0]);h.quando=m.t;h.q.copy(m.q);
 }
 function processar(res,P,time,q){
   res.landmarks.forEach((lm,n)=>{
@@ -452,38 +505,36 @@ function processar(res,P,time,q){
     const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
     handle(right?R:L,lm,res.worldLandmarks[n],P,time,right,q);
   });
-  for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[]}
+  for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[];h.det=h.caixa=null}
 }
 const alfa=(s,hz)=>1/(1+1/(6.283*hz*s));
 function handle(h,lm,w,P,time,right,q){
-  const passou=time-h.seen, s=Math.max(passou,1)/1000, nova=!h.arm.visible||passou>300;
-  h.seen=time;h.q.copy(q);
+  const passou=time-h.seen, nova=!h.arm.visible||passou>500;
+  h.seen=time;h.passo=nova?33:h.passo+(passou-h.passo)*.3; // intervalo entre leituras da IA
   const d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*2/P[0],(lm[a].y-lm[b].y)*2/P[5]);
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
-  // a profundidade é o que mais treme: filtro próprio, que abre quando a mão avança de verdade
-  h.dp=nova?0:h.dp+((depth-h.bruta)/s-h.dp)*alfa(s,1);h.bruta=depth;
-  h.prof=nova?depth:h.prof+(depth-h.prof)*alfa(s,1.2+8*Math.abs(h.dp));
-  // guardado na orientação do mundo: girar a cabeça não arrasta a mão
-  const pt=[0,9,5,17].map(i=>{const l=lm[i],z=h.prof*(1+l.z*2/P[0]);
-    return V().set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z).applyQuaternion(q)});
-  if(nova)h.vel.set(0,0,0);else h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5); // unidades/s
-  h.ult.copy(pt[0]);
-  // filtro adaptativo: firme com a mão parada, quase direto em movimento
-  const a=nova?1:alfa(s,2+20*h.vel.length());
-  h.goal.forEach((g,i)=>g.lerp(pt[i],a));
+  h.alvo=nova?depth:h.alvo+(depth-h.alvo)*.6;if(nova){h.prof=depth;h.quando=0}
+  // onde a mão estava no quadro que a IA analisou; o fluxo leva de lá até agora
+  const b=h.trilha.find(e=>e[0]===time), bx=b?b[1]:h.acum.x, by=b?b[2]:h.acum.y;
+  h.det={p:[0,9,5,17].map(i=>[lm[i].x,lm[i].y,lm[i].z]),bx,by};
+  if(ant){const g=ant[0], xs=h.det.p.map(p=>p[0]+h.acum.x-bx), ys=h.det.p.map(p=>p[1]+h.acum.y-by),
+    lado=(v,n)=>Math.max(7,Math.min(30,(Math.max(...v)-Math.min(...v))*n*.65)), meio=(v,n)=>(Math.max(...v)+Math.min(...v))/2*n;
+    h.caixa={x:meio(xs,g.w),y:meio(ys,g.h),rx:lado(xs,g.w),ry:lado(ys,g.h)}}
+  aplica(h,ultimo&&ultimo.t>time?ultimo:{t:time,P,q});
   if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
   const nClosed=[8,12,16,20].filter(i=>far(i)<far(i-2)*1.05).length, closed=nClosed>=3;
   if(closed===h.fist)h.flips=0;
-  else if(++h.flips>=2){h.fist=closed;h.flips=0;h.hist=[]}
+  else if(++h.flips>=(h.passo>80?1:2)){h.fist=closed;h.flips=0;h.hist=[]}
   if(!right)return;
   const pinch=!h.fist&&!closed&&d(4,8)<palm*(h.held?.6:.35);
   if(pinch&&!h.held){const b=hover||(performance.now()-lastHoverAt<400?lastHover:null);
     if(b&&(inv.visible?invBtns.filter(shown):barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}}
   h.held=pinch?1:0;
   h.z3=[...(h.z3||[]),depth].slice(-3);
-  const z=[...h.z3].sort((a,b)=>a-b)[h.z3.length>>1], x=(lm[0].x*2-1+P[8])*depth/P[0], y=(1-lm[0].y*2+P[9])*depth/P[5];
+  const z=h.passo>80?depth:[...h.z3].sort((a,b)=>a-b)[h.z3.length>>1], // com IA lenta, a mediana apagava o soco
+    x=(lm[0].x*2-1+P[8])*depth/P[0], y=(1-lm[0].y*2+P[9])*depth/P[5];
   h.hist=h.hist.filter(p=>time-p.t<350);
   if(!h.hist.length){h.hist.push({t:time,z,x,y});return}
   const near=h.hist.reduce((a,p)=>p.z<a.z?p:a), push=z-near.z;
@@ -553,11 +604,10 @@ document.getElementById('go').onclick=async()=>{
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
-          espera?.();
-          if(!ocupado){ // sem limite de 15/s: lê de novo assim que o anterior termina
-            ocupado=true;
-            const P=view.projectionMatrix.slice(), q=tQ.setFromRotationMatrix(head.matrix).toArray();
-            grab(binding.getCameraImage(view.camera),()=>rastrear(P,q,time));
+          colher();
+          if(!livres||livres.length){
+            const m={t:time,P:view.projectionMatrix.slice(),q:new THREE.Quaternion().setFromRotationMatrix(head.matrix)};
+            grab(binding.getCameraImage(view.camera),()=>quadro(m,rastrear));
           }
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
