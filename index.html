@@ -10,11 +10,12 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v41)</h1>
+<h1>Torrão VR (v42)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
-<p><label><input id="fsr" type="checkbox" checked> FSR 1</label></p>
-<p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="50"></label></p>
+<p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
+<p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label></p>
+<p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
@@ -63,8 +64,21 @@ const world=new THREE.InstancedMesh(worldGeo,worldMat,MAX);
 world.count=0;world.frustumCulled=false;scene.add(world);
 const mx=new THREE.Matrix4();
 function changed(){world.instanceMatrix.needsUpdate=true;tile.needsUpdate=true;world.boundingSphere=null}
-function add(p,m){if(world.count>=MAX)return;const i=world.count++;world.setMatrixAt(i,mx.makeTranslation(p.x,p.y,p.z));tile.setX(i,m);changed()}
-function remove(i){const last=--world.count;world.getMatrixAt(last,mx);world.setMatrixAt(i,mx);tile.setX(i,tile.getX(last));changed()}
+const cells=new Map(), cel=[];
+const chave=(x,y,z)=>((x+512)*1024+y+512)*1024+z+512;
+function add(p,m){const k=chave(Math.floor(p.x/S),Math.floor(p.y/S),Math.floor(p.z/S));if(world.count>=MAX||cells.has(k))return;const i=world.count++;cells.set(k,i);cel[i]=k;world.setMatrixAt(i,mx.makeTranslation(p.x,p.y,p.z));tile.setX(i,m);changed()}
+function remove(i){const last=--world.count;cells.delete(cel[i]);if(i!==last){cel[i]=cel[last];cells.set(cel[i],i);world.getMatrixAt(last,mx);world.setMatrixAt(i,mx);tile.setX(i,tile.getX(last))}changed()}
+function raio(o,d,far){
+  const c=[],st=[],tm=[],td=[];
+  ['x','y','z'].forEach((a,k)=>{c[k]=Math.floor(o[a]/S);st[k]=Math.sign(d[a]);td[k]=d[a]?Math.abs(S/d[a]):Infinity;tm[k]=d[a]?((c[k]+(d[a]>0?1:0))*S-o[a])/d[a]:Infinity});
+  for(;;){
+    const k=tm[0]<tm[1]?(tm[0]<tm[2]?0:2):(tm[1]<tm[2]?1:2), t=tm[k];
+    if(!(t<=far))return null;
+    c[k]+=st[k];tm[k]+=td[k];
+    const i=cells.get(chave(c[0],c[1],c[2]));
+    if(i!==undefined)return {instanceId:i,point:d.clone().multiplyScalar(t).add(o),face:{normal:new THREE.Vector3().setComponent(k,-st[k])}};
+  }
+}
 const at=(x,y,z)=>new THREE.Vector3((x+.5)*S,(y+.5)*S,(z+.5)*S);
 for(let x=-12;x<12;x++)for(let z=-12;z<12;z++){
   add(at(x,-1,z),0);
@@ -108,7 +122,7 @@ function makeHand(sleeve){
     const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,vertexColors:true}));m.position.z=z;arm.add(m)};
   part(.07,.055,.11,.045,0xb9805c);part(.076,.061,.17,-.095,sleeve);
   // goal/now: posição, direção e mira, em relação à cabeça (ficam paradas se a mão sumir)
-  return {arm,dir:V(),goal:[V(),V(),V(),V()],now:[V(),V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0,fist:false,flips:0};
+  return {arm,dir:V(),goal:[V(),V(),V(),V()],now:[V(),V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0,fist:false,flips:0,vel:V(),ult:V(),q:new THREE.Quaternion(),prof:0,bruta:0,dp:0};
 }
 const L=makeHand(0x2f7f8f), R=makeHand(0x2f7f8f);
 
@@ -193,20 +207,43 @@ for(const [id,rotulo] of [['res','vres'],['nit','vnit']]){
   try{el.value=localStorage.getItem('torrao-'+id)??el.value}catch{}
   ver();el.oninput=()=>{ver();try{localStorage.setItem('torrao-'+id,el.value)}catch{}};
 }
+const tA=V(), tB=V(), tQ=new THREE.Quaternion();
+// medidor dentro do óculos, atualizado 1x por segundo
+const tela=document.createElement('canvas');tela.width=640;tela.height=40;
+const telaTex=new THREE.CanvasTexture(tela);telaTex.generateMipmaps=false;telaTex.minFilter=THREE.LinearFilter;
+const painel=new THREE.Mesh(new THREE.PlaneGeometry(.64,.04),new THREE.MeshBasicMaterial({map:telaTex,depthTest:false}));
+painel.renderOrder=10;painel.visible=false;scene.add(painel);
+const est={q:0,n:0,ia:0,atraso:0,t:0,texto:''};
+function estat(time){
+  est.q++;
+  const s=(time-est.t)/1000;
+  if(s>=1){
+    const n=est.n||1;
+    est.texto=`${Math.round(est.q/s)} FPS · mãos ${Math.round(est.n/s)}/s · IA ${Math.round(est.ia/n)} ms · atraso ${Math.round(est.atraso/n)} ms · ${modo}`;
+    const c=tela.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,640,40);c.fillStyle='#fff';c.font='20px monospace';c.fillText(est.texto,8,27,624);telaTex.needsUpdate=true;
+    Object.assign(est,{q:0,n:0,ia:0,atraso:0,t:time});
+  }
+  painel.visible=document.getElementById('fps').checked;
+  painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
+  painel.position.set(0,-.22,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
+}
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
     // prevê onde a mão está agora (parada não adianta nada, para não tremer)
-    const adianta=V();
-    if(h.vel&&t-h.seen<250&&h.vel.length()>.00012)adianta.copy(h.vel).multiplyScalar(Math.min(t-h.seen,180)*PREVER).clampLength(0,.08);
-    h.now.forEach((v,i)=>v.lerp(h.goal[i].clone().add(adianta),1-Math.exp(-dt/40)));
-    h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
+    const idade=t-h.seen, ganho=THREE.MathUtils.clamp((h.vel.length()-.08)/.25,0,1);
+    tA.copy(h.vel).multiplyScalar(idade<220?Math.min(idade+25,130)/1000*ganho*PREVER:0).clampLength(0,.12);
+    // mão sumida: volta a ficar parada em relação à cabeça
+    tQ.identity();if(idade>250)tQ.copy(h.q).invert().premultiply(headQ);
+    const k=1-Math.exp(-dt/14);
+    h.now.forEach((v,i)=>v.lerp(tB.copy(h.goal[i]).applyQuaternion(tQ).add(tA),k));
+    h.arm.position.setFromMatrixPosition(head.matrix).add(h.now[0]);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
-    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)).premultiply(headQ);
+    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
@@ -231,7 +268,7 @@ function animate(){
     // raio na linha ombro -> mão
     const cima=V().set(0,1,0);if(deitado)cima.applyAxisAngle(V().set(0,0,1),-Math.PI/2);cima.applyQuaternion(headQ);
     const incl=V().set(0,0,1).applyQuaternion(R.arm.quaternion).dot(cima)-NEUTRO;
-    pulso+=(incl-pulso)*(1-Math.exp(-dt/80));
+    pulso+=(incl-pulso)*(1-Math.exp(-dt/30));
     if(!R.held)aim(tip.clone().add(R.dir.clone().addScaledVector(cima,pulso*PESO).normalize()),tip);
     const lp=laser.geometry.attributes.position;
     lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
@@ -313,7 +350,7 @@ const quad=new THREE.Scene(); quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2,
 const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 
 // Cópia da imagem da câmera para o detector de mãos
-let prog,fbo,buf,vao;
+let prog,fbo,buf,vao,pbo,espera=null;
 function initCopy(cam){
   const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
@@ -327,14 +364,29 @@ function initCopy(cam){
   buf=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,buf);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W,H);
   fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,buf,0);
+  pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,W*H*4,gl.STREAM_READ);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
 }
-function grab(tex){
+function grab(tex,pronto){
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,W,H);
   gl.disable(gl.SCISSOR_TEST);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);
   gl.useProgram(prog);gl.bindVertexArray(vao);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
-  gl.drawArrays(gl.TRIANGLES,0,3);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  const fim=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
   gl.bindVertexArray(null);renderer.resetState();
-  return new ImageData(pixels,W,H);
+  const colher=()=>{
+    if(espera!==colher)return;
+    const r=gl.clientWaitSync(fim,0,0);
+    if(r===gl.TIMEOUT_EXPIRED){setTimeout(colher,2);return}
+    espera=null;gl.deleteSync(fim);
+    if(r===gl.WAIT_FAILED){ocupado=false;return}
+    try{
+      if(!pixels.byteLength)pixels=new Uint8ClampedArray(W*H*4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,pixels);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+      pronto();
+    }catch(e){erro||=e.stack||String(e);ocupado=false}
+  };
+  espera=colher;setTimeout(colher,1);
 }
 
 // Gestos
@@ -342,65 +394,83 @@ let hands, type=1, target=null, hover=null;
 const ray=new THREE.Raycaster(), headQ=new THREE.Quaternion();
 const trocar=new URLSearchParams(location.search).has('trocar');
 const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const CODIGO_WORKER=`let m;
+const CODIGO_WORKER=`let um,dois,duas=false,n=0,perdas=0;
 onmessage=async({data})=>{
   try{
-    if(data.opcoes){const v=await import(data.lib+'/vision_bundle.mjs');
-      m=await v.HandLandmarker.createFromOptions(await v.FilesetResolver.forVisionTasks(data.lib+'/wasm'),data.opcoes);
-      postMessage({pronto:true});return}
-    const {landmarks,handedness,worldLandmarks}=m.detectForVideo(data.img,data.time);
-    postMessage({res:{landmarks,handedness,worldLandmarks},P:data.P,time:data.time});
+    if(data.opcoes){const v=await import(data.lib+'/vision_bundle.mjs'), f=await v.FilesetResolver.forVisionTasks(data.lib+'/wasm');
+      dois=await v.HandLandmarker.createFromOptions(f,data.opcoes);
+      postMessage({pronto:true});
+      try{um=await v.HandLandmarker.createFromOptions(f,{...data.opcoes,numHands:1})}catch(e){}
+      return}
+    // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 8)
+    const sonda=!!um&&!duas&&++n%8===0, ambos=!um||duas||sonda, t0=performance.now();
+    const r=(ambos?dois:um).detectForVideo(new ImageData(new Uint8ClampedArray(data.buf),data.w,data.h),data.time);
+    if(r.landmarks.length>1){duas=true;perdas=0}else if(duas&&++perdas>=4)duas=false;
+    const res=sonda&&r.landmarks.length<2?null:{landmarks:r.landmarks,handedness:r.handedness,worldLandmarks:r.worldLandmarks};
+    postMessage({res,buf:data.buf,P:data.P,q:data.q,time:data.time,ms:performance.now()-t0},[data.buf]);
   }catch(e){postMessage({erro:String(e&&e.stack||e)})}
 };`;
 let ocupado=false, modo='';
-// o rastreamento roda num Worker para não segurar o desenho; se o celular recusar, roda como antes
-async function criarRastreador(opcoes,session){
-  ocupado=false;
-  let worker;
-  try{
-    worker=new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER],{type:'text/javascript'})));
-    await new Promise((ok,falha)=>{
-      const limite=setTimeout(()=>falha(new Error('tempo esgotado')),30000);
-      worker.onmessage=({data})=>{clearTimeout(limite);data.pronto?ok():falha(new Error(data.erro))};
-      worker.onerror=e=>{clearTimeout(limite);falha(new Error(e.message))};
-      worker.postMessage({lib:LIB,opcoes});
-    });
-    worker.onmessage=({data})=>{
-      ocupado=false;
-      if(data.erro){erro||=data.erro;return}
-      try{processar(data.res,data.P,data.time)}catch(e){erro||=e.stack||String(e)}
-    };
-    worker.onerror=e=>{ocupado=false;erro||=e.message};
-    session.addEventListener('end',()=>worker.terminate());
-    modo='separado';
-    return (img,P,time)=>{ocupado=true;worker.postMessage({img,P,time})};
-  }catch(e){
-    worker?.terminate();
-    modo='normal ('+e.message+')';
-    hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),opcoes);
-    return (img,P,time)=>processar(hands.detectForVideo(img,time),P,time);
-  }
+function receber({res,P,q,time,ms}){
+  est.n++;est.ia+=ms;est.atraso+=performance.now()-time;
+  if(res)processar(res,P,time,new THREE.Quaternion().fromArray(q));
 }
-function processar(res,P,time){
+// o rastreamento roda num Worker (GPU ou CPU) para não segurar o desenho; se o celular recusar, roda como antes
+async function criarRastreador(opcoes,session){
+  ocupado=false;espera=null;
+  const cpu={...opcoes,baseOptions:{...opcoes.baseOptions,delegate:'CPU'}};
+  let falhou='';
+  for(const o of document.getElementById('cpu').checked?[cpu]:[opcoes,cpu]){
+    let worker;
+    try{
+      worker=new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER],{type:'text/javascript'})));
+      await new Promise((ok,falha)=>{
+        const limite=setTimeout(()=>falha(new Error('tempo esgotado')),30000);
+        worker.onmessage=({data})=>{clearTimeout(limite);data.pronto?ok():falha(new Error(data.erro))};
+        worker.onerror=e=>{clearTimeout(limite);falha(new Error(e.message))};
+        worker.postMessage({lib:LIB,opcoes:o});
+      });
+      worker.onmessage=({data})=>{
+        ocupado=false;
+        if(data.erro){erro||=data.erro;return}
+        if(data.buf)pixels=new Uint8ClampedArray(data.buf);
+        try{receber(data)}catch(e){erro||=e.stack||String(e)}
+      };
+      worker.onerror=e=>{ocupado=false;erro||=e.message};
+      session.addEventListener('end',()=>worker.terminate());
+      modo=o.baseOptions.delegate;
+      return (P,q,time)=>{const b=pixels.buffer;worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
+    }catch(e){worker?.terminate();falhou=e.message}
+  }
+  modo='sem Worker ('+falhou+')';
+  hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),opcoes);
+  return (P,q,time)=>{const t0=performance.now(), res=hands.detectForVideo(new ImageData(pixels,W,H),time);ocupado=false;receber({res,P,q,time,ms:performance.now()-t0})};
+}
+function processar(res,P,time,q){
   res.landmarks.forEach((lm,n)=>{
     // na câmera traseira (sem espelho) o rótulo vem invertido
     const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
-    handle(right?R:L,lm,res.worldLandmarks[n],P,time,right);
+    handle(right?R:L,lm,res.worldLandmarks[n],P,time,right,q);
   });
   for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[]}
 }
-function handle(h,lm,w,P,time,right){
-  const passou=time-h.seen, antes=h.goal[0].clone();
-  h.seen=time;
+const alfa=(s,hz)=>1/(1+1/(6.283*hz*s));
+function handle(h,lm,w,P,time,right,q){
+  const passou=time-h.seen, s=Math.max(passou,1)/1000, nova=!h.arm.visible||passou>300;
+  h.seen=time;h.q.copy(q);
   const d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*2/P[0],(lm[a].y-lm[b].y)*2/P[5]);
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
-  [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
-    h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
-  // velocidade da mão, usada para adiantar o desenho e compensar o atraso da leitura
-  if(h.arm.visible&&passou>0&&passou<300){
-    const v=h.goal[0].clone().sub(antes).divideScalar(passou);v.z*=.3; // a profundidade treme mais
-    h.vel=h.vel?h.vel.lerp(v,.5):v;
-  }else h.vel=null;
+  // a profundidade é o que mais treme: filtro próprio, que abre quando a mão avança de verdade
+  h.dp=nova?0:h.dp+((depth-h.bruta)/s-h.dp)*alfa(s,1);h.bruta=depth;
+  h.prof=nova?depth:h.prof+(depth-h.prof)*alfa(s,1.2+8*Math.abs(h.dp));
+  // guardado na orientação do mundo: girar a cabeça não arrasta a mão
+  const pt=[0,9,5,17].map(i=>{const l=lm[i],z=h.prof*(1+l.z*2/P[0]);
+    return V().set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z).applyQuaternion(q)});
+  if(nova)h.vel.set(0,0,0);else h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5); // unidades/s
+  h.ult.copy(pt[0]);
+  // filtro adaptativo: firme com a mão parada, quase direto em movimento
+  const a=nova?1:alfa(s,2+20*h.vel.length());
+  h.goal.forEach((g,i)=>g.lerp(pt[i],a));
   if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
@@ -413,7 +483,7 @@ function handle(h,lm,w,P,time,right){
     if(b&&(inv.visible?invBtns.filter(shown):barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}}
   h.held=pinch?1:0;
   h.z3=[...(h.z3||[]),depth].slice(-3);
-  const z=[...h.z3].sort((a,b)=>a-b)[h.z3.length>>1], x=h.goal[0].x, y=h.goal[0].y;
+  const z=[...h.z3].sort((a,b)=>a-b)[h.z3.length>>1], x=(lm[0].x*2-1+P[8])*depth/P[0], y=(1-lm[0].y*2+P[9])*depth/P[5];
   h.hist=h.hist.filter(p=>time-p.t<350);
   if(!h.hist.length){h.hist.push({t:time,z,x,y});return}
   const near=h.hist.reduce((a,p)=>p.z<a.z?p:a), push=z-near.z;
@@ -429,8 +499,7 @@ const seenAt=p=>{const v=p.clone().applyMatrix4(mx.copy(head.matrix).invert());r
 function aim(point,origin){
   const o=origin||V().setFromMatrixPosition(head.matrix);
   ray.set(o,point.clone().sub(o).normalize());
-  ray.far=4*S;
-  target=ray.intersectObject(world)[0]||null;
+  target=raio(ray.ray.origin,ray.ray.direction,4*S);
   hover=null;let item=null;
   const list=inv.visible?invBtns.filter(shown):hud.visible?barBtns:null;
   if(origin&&list){
@@ -466,11 +535,10 @@ document.getElementById('go').onclick=async()=>{
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
     catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
-    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+' Rastreamento: '+modo+'.'+(erro?' ERRO: '+erro:'')});
+    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+' Rastreamento: '+modo+'. Último medidor: '+est.texto+'.'+(erro?' ERRO: '+erro:'')});
     const rastrear=await criarRastreador({runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.2,minHandPresenceConfidence:.15,minTrackingConfidence:.15,
       baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}},session);
     
-    let last=0;
     session.requestAnimationFrame(function loop(time,frame){
       session.requestAnimationFrame(loop);
       const pose=frame.getViewerPose(space); if(!pose)return;
@@ -485,10 +553,16 @@ document.getElementById('go').onclick=async()=>{
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
-          if(!ocupado&&time-last>66){last=time;rastrear(grab(binding.getCameraImage(view.camera)),view.projectionMatrix.slice(),time)}
+          espera?.();
+          if(!ocupado){ // sem limite de 15/s: lê de novo assim que o anterior termina
+            ocupado=true;
+            const P=view.projectionMatrix.slice(), q=tQ.setFromRotationMatrix(head.matrix).toArray();
+            grab(binding.getCameraImage(view.camera),()=>rastrear(P,q,time));
+          }
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
+      estat(time);
       if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
       rt.scissorTest=true;
       for(const side of [0,1]){
@@ -571,7 +645,7 @@ X: resetar | T: ocultar ajuda`;
     const poe=(i,x,y,z)=>{const p=new THREE.Vector3(x,y,z).applyQuaternion(volta);w[i]={x:p.x,y:-p.y,z:-p.z}};
     const frente=right?[0,0,-.09]:[0,.09,0];
     poe(9,...frente);poe(5,frente[0]+lado*.035,frente[1],frente[2]);poe(17,frente[0]-lado*.035,frente[1],frente[2]);
-    handle(h,lm,w,P,time,right);
+    handle(h,lm,w,P,time,right,new THREE.Quaternion().setFromRotationMatrix(head.matrix));
   }
   renderer.setAnimationLoop(()=>{
     const time=performance.now(), dt=Math.min((time-prev)/1000,.1);prev=time;
@@ -585,7 +659,7 @@ X: resetar | T: ocultar ajuda`;
     head.matrix.compose(p,new THREE.Quaternion().setFromEuler(rot),new THREE.Vector3(1,1,1));
     move(head.matrix.elements,time,false);
     if(!semMaos){
-      if(time-last>90){
+      if(time-last>33){
         last=time;
         const dur=soco?time-soco.t:0;if(dur>450)soco=null;
         const D=soco?.35+.22*Math.min(1,dur/180):.35;
