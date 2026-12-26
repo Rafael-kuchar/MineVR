@@ -248,8 +248,13 @@ function chunk(cx,cz){
   for(let x=x0-2;x<x0+CH+2;x++)for(let z=z0-2;z<z0+CH+2;z++){
     if(acaso(x+999,z-999)>.012||Math.hypot(x,z)<6)continue;
     const h=altura(x,z);if(h<=-4||h>=7)continue;
-    for(let a=-2;a<3;a++)for(let b=-2;b<3;b++)if(Math.abs(a*b)<4){poe(x+a,h+4,z+b,5);if(Math.abs(a)<2&&Math.abs(b)<2){poe(x+a,h+5,z+b,5);poe(x+a,h+6,z+b,5)}}
-    for(let y=1;y<6;y++)poe(x,h+y,z,4);
+    // carvalho: tronco de 4 a 6, duas camadas 5x5, uma 3x3 e uma cruz no topo
+    const H=4+(acaso(x-77,z+33)*3|0);
+    const folha=(X,y,Z)=>{if(X>=x0&&X<x0+CH&&Z>=z0&&Z<z0+CH&&y<Y0+ALT&&!d[ind(X,y,Z)])d[ind(X,y,Z)]=5};
+    for(let c=-2;c<=1;c++){const r=c<0?2:1;for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){
+      const canto=Math.abs(a)===r&&Math.abs(b)===r;
+      if(canto&&(c===1||acaso(x+a*13+c,z+b*7)<.5))continue;folha(x+a,h+H+c,z+b)}}
+    for(let y=1;y<=H;y++)poe(x,h+y,z,4);
   }
   const MIN=[['coal',.02,99],['iron',.012,20],['copper',.008,30],['gold',.004,-6],['redstone',.005,-10],['lapis',.003,-6],['diamond',.0022,-14],['emerald',.001,-10]];
   for(let x=x0;x<x0+CH;x++)for(let z=z0;z<z0+CH;z++){const h=altura(x,z);for(let y=Y0+1;y<h-3;y++){const i=ind(x,y,z);
