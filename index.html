@@ -10,10 +10,10 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v51)</h1>
+<h1>Torrão VR (v52)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, é só balançar para atacar tudo que estiver na sua frente. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label></p>
-<p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="224"></label></p>
+<p><label>Câmera das mãos: <span id="vmaos"></span> px (menor = mais rápido, maior = enxerga melhor)<br><input id="maos" type="range" min="160" max="320" step="32" value="320"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
 <p><label><input id="cpu" type="checkbox"> Rastrear mãos na CPU</label><br><label><input id="fps" type="checkbox" checked> Mostrar FPS e atraso</label></p>
 <p><label>Nitidez: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
@@ -830,10 +830,10 @@ onmessage=async({data})=>{
       try{um=await v.HandLandmarker.createFromOptions(f,{...data.opcoes,numHands:1})}catch(e){}
       return}
     // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 0,7 s)
-    const sonda=!!um&&!duas&&data.time-ult>700;if(sonda)ult=data.time;
+    const sonda=!!um&&!duas&&data.time-ult>300;if(sonda)ult=data.time;
     const ambos=!um||duas||sonda, t0=performance.now();
     const r=(ambos?dois:um).detectForVideo(new ImageData(new Uint8ClampedArray(data.buf),data.w,data.h),data.time);
-    if(r.landmarks.length>1){duas=true;perdas=0}else if(duas&&++perdas>=4)duas=false;
+    if(r.landmarks.length>1){duas=true;perdas=0}else if(duas&&++perdas>=20)duas=false;
     const res=sonda&&r.landmarks.length<2?null:{landmarks:r.landmarks,handedness:r.handedness,worldLandmarks:r.worldLandmarks};
     postMessage({res,buf:data.buf,P:data.P,q:data.q,time:data.time,ms:performance.now()-t0},[data.buf]);
   }catch(e){postMessage({erro:String(e&&e.stack||e)})}
@@ -896,7 +896,7 @@ function fluxo(a,b,c){
   const f=(dx,dy)=>custo(a[0],b[0],c.x,c.y,c.rx,c.ry,dx,dy);
   let x=bx*2,y=by*2,m=f(x,y);
   for(let i=-1;i<2;i++)for(let j=-1;j<2;j++){const k=f(bx*2+i,by*2+j);if(k<m){m=k;x=bx*2+i;y=by*2+j}}
-  if(m>28)return null; // não achou a mão com segurança
+  if(m>45)return null; // não achou a mão com segurança
   const sub=(e,d)=>{const q=e-2*m+d;return q>0?Math.max(-.5,Math.min(.5,(e-d)/(2*q))):0};
   return {x:x+sub(f(x-1,y),f(x+1,y)), y:y+sub(f(x,y-1),f(x,y+1))};
 }
@@ -926,7 +926,7 @@ function processar(res,P,time,q){
     const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
     handle(right?R:L,lm,res.worldLandmarks[n],P,time,right,q);
   });
-  for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[];h.det=h.caixa=null}
+  for(const h of [L,R]) {if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[]}if(time-h.seen>2500)h.det=h.caixa=null}
 }
 const alfa=(s,hz)=>1/(1+1/(6.283*hz*s));
 function handle(h,lm,w,P,time,right,q){
@@ -1029,7 +1029,7 @@ document.getElementById('go').onclick=async()=>{
     try{space=await session.requestReferenceSpace('local-floor')}
     catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
     session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+' Rastreamento: '+modo+'. Último medidor: '+est.texto+'.'+(erro?' ERRO: '+erro:'')});
-    const rastrear=await criarRastreador({runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.2,minHandPresenceConfidence:.15,minTrackingConfidence:.15,
+    const rastrear=await criarRastreador({runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.05,minHandPresenceConfidence:.02,minTrackingConfidence:.02,
       baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}},session);
     
     session.requestAnimationFrame(function loop(time,frame){
