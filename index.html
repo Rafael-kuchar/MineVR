@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v34)</h1>
+<h1>Torrão VR (v35)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -181,7 +181,7 @@ const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.25,.05);
   return v.applyMatrix4(head.matrix)};
 let lastFrame=0, erro='';
 let deitado=false;
-const ESCALA=.75; // resolução do 3D: menor = mais FPS (1 = total)
+const ESCALA=.6; // resolução do 3D: menor = mais FPS (1 = total)
 function animate(){
   const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
@@ -247,7 +247,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 // Cópia da imagem da câmera para o detector de mãos
 let prog,fbo,buf,vao;
 function initCopy(cam){
-  const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=192/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
@@ -371,7 +371,7 @@ document.getElementById('go').onclick=async()=>{
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
-          if(time-last>90){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
+          if(time-last>120){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
