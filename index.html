@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v19)</h1>
+<h1>Torrão VR (v23)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -119,10 +119,15 @@ const flatMat=c=>new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide});
 const icons=[...Array(N)].map((_,i)=>{const g=geo.clone().scale(.028/S,.028/S,.001/S);
   for(let k=0;k<24;k++)g.attributes.uv.setX(k,(g.attributes.uv.getX(k)+i)/N);return g});
 const iconMat=new THREE.MeshBasicMaterial({map:tex,vertexColors:true});
-function cube(size,color){const g=new THREE.BoxGeometry(size*.94,size*.94,.001);
-  const m=new THREE.Mesh(g,flatMat(color));m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color:0x8b9096})));return m}
+// slots: as duas imagens originais, sem suavizar (a mais clara marca o selecionado)
+const pixelTex=src=>{const t=new THREE.TextureLoader().load(src);t.magFilter=t.minFilter=THREE.NearestFilter;t.generateMipmaps=false;return t};
+const imgs=['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAYAAACMRWrdAAAAbUlEQVR42u3asQ3AMAgEQCfyTkieg7m8ctJFTBAl6L6C8gTlHxFxjSbJzGc+R9O0hc267L1/jVlreUUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwsO9l1rpp7fu5GNi7uQF1SAcS/WAq4QAAAABJRU5ErkJggg==','data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADYAAAA2CAYAAACMRWrdAAAAaUlEQVR42u3asQ2AQAhA0dPcTizCKOx/duYaW6Pk/Yr2BUqOiFijSZl5z+doWlvYfFrlH6sqpwgGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYG9r3m/qO4//vZGNi7XaPNB8ALH9xMAAAAAElFTkSuQmCC'];
+const [slotA,slotB]=imgs.map(pixelTex);
+const CLARO=slotA, ESCURO=slotB;
+function cube(size){return new THREE.Mesh(new THREE.PlaneGeometry(size*.94,size*.94),
+  new THREE.MeshBasicMaterial({map:ESCURO,side:THREE.DoubleSide,alphaTest:.5}))}
 function button(parent,list,x,y,size,pick){
-  const b=cube(size,0x4a4d52);
+  const b=cube(size);
   b.position.set(x,y,.004);b.userData.size=size;b.userData.pick=pick;parent.add(b);list.push(b);return b}
 function icon(b,id){
   if(id==null){if(b.userData.icon)b.userData.icon.visible=false;return}
@@ -133,11 +138,15 @@ const barBtns=[], invBtns=[], barSlots=[], invSlots=[];
 function refresh(){for(const list of [barSlots,invSlots])list.forEach((b,i)=>icon(b,hot[i%9]))}
 // duas páginas: mochila e criativo
 const bagPage=new THREE.Group(), freePage=new THREE.Group();inv.add(bagPage,freePage);freePage.visible=false;
-for(const p of [bagPage,freePage]){const bg=new THREE.Mesh(new THREE.PlaneGeometry(.56,.5),flatMat(0x2c2e31));bg.position.y=-.01;p.add(bg)}
+// fundo: a imagem original, pixel por pixel, sem suavizar
+const fundoTex=new THREE.TextureLoader().load('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALAAAACmCAYAAAB6OAXYAAAC6UlEQVR42u3aMU4jWRCA4aqnFhEt0sVcgHydwk04FlcgR5AQcAE0mznwCSBmbclusLsmYBgto0kmWKktfZ/kwK2Onn6VSvbL+DDr+36Zmf04jpWZGTAhVVWZmVW1Wq/X5xHxHBEtI2J2dnb27enp6fTk5KT2+71+mWLA0XVdvb6+5nw+f3l+fv47Il6y7/t/l8vl8Ww2y6oK8TL1lm9vb/Pq6upltVrNu8zsj4+PKyJiGIZYLBax2+2EzOS01mK73ebd3V1dXFz89fDwsOzGcayIyIiIxWIRwzCIl8muEfv9PrbbbXZdV621vuWHiAiTl0nLzP9+sqqq/foCHFDQ2RwDB70XOwIEDAIGASNgEDAIGASMgEHA8D/ofvfQnQhMYBAwCBgBg4BBwCBgBAwChj8wjqOAOVxHR0cxjuOXf4oFzMH43RUHAWMHBgGDgBEwCBgEDAJGwCBgEDAIGAGDgOHPVJWAOeyAf71SKWAOxn6/j8z8MokFjB0YBAwCRsAgYBAwCBgBg4BBwCBgBAwCBgEjYBAwCBgEjIBBwCBgEDACBgGDgEHACBgEDAJGwCBgEDAIGAGDgEHAIGAEDAIGAYOAETAIGASMgEHAIGAQMAIGAYOAQcAIGAQMAgYBI2AQMAgYAYOAQcAgYAQMAgYBg4ARMAgYBAwCRsAgYBAwAgYBg4BBwAgYBAwCBgEjYBAwCBgEjIBBwCBgBAwCBgGDgBEwCBgEDAJGwCBgEDACBgGDgEHACBgEDAIGASNgEDAIGASMgGESAdcHJ8FByMzIzJ/fu/xQEZGttaiqLy/AlOIdhiE+B25VVVdVq/V6fdz3fQ3DkLvdTsBMb1VoLYZhiJubmxiGIVprlZnZrdfr8/l8/u36+vr0/v6+NptNtmY1Zpp+xBtvb28xjuPqc9Se9n3/z+Xl5WnXdRURRjBTncT1/v6ej4+PL5vNZp4/fokYI2LWdd0yM/uqqrRHMDGfXVbVarfbnUfE83fnKtYmsdZNigAAAABJRU5ErkJggg==');
+fundoTex.magFilter=fundoTex.minFilter=THREE.NearestFilter;fundoTex.generateMipmaps=false;
+const fundoMat=new THREE.MeshBasicMaterial({map:fundoTex,side:THREE.DoubleSide,alphaTest:.5});
+for(const p of [bagPage,freePage]){const bg=new THREE.Mesh(new THREE.PlaneGeometry(.56,.56*166/176),fundoMat);bg.position.y=-.01;p.add(bg)}
 const col=i=>(i%9-4)*.056;
 const shape=(parent,w,h,x,y,c)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),flatMat(c));m.position.set(x,y,.006);parent.add(m);return m};
 // armadura e criação (preparadas, ainda sem itens)
-const slot=(x,y,size)=>{const m=cube(size,0x3d4045);m.position.set(x,y,.004);bagPage.add(m)};
+const slot=(x,y,size)=>{const m=cube(size);m.position.set(x,y,.004);bagPage.add(m)};
 for(let i=0;i<4;i++){const x=-.22+i*.052;slot(x,.14,.048);
   shape(bagPage,[.022,.028,.02,.026][i],[.012,.022,.024,.008][i],x,.14,0x777c83)}
 for(const [x,y] of [[.06,.168],[.11,.168],[.06,.118],[.11,.118],[.22,.143]])slot(x,y,.048);
@@ -214,7 +223,7 @@ function animate(){
     lp.needsUpdate=true;laser.visible=true;
   }
   for(const list of [barBtns,invBtns])for(const b of list)b.scale.setScalar(b===hover?1.25:1);
-  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.color.set(i%9===sel?0xff8a3d:b===hover?0x35e0ff:0x4a4d52));
+  for(const list of [barSlots,invSlots])list.forEach((b,i)=>b.material.map=i%9===sel?CLARO:ESCURO);
 
 }
 
@@ -387,6 +396,7 @@ document.getElementById('go').onclick=async()=>{
 };
 // ===== Modo PC (teste): simula cabeça 6DOF e mãos, usando a mesma lógica de gestos =====
 document.getElementById('pc').onclick=()=>{
+  renderer.outputColorSpace=THREE.LinearSRGBColorSpace; // mesmas cores do celular
   renderer.setSize(innerWidth,innerHeight);
   const view=renderer.domElement;view.style.cssText='position:fixed;left:0;top:0;z-index:1';document.body.append(view);
   const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.02,50);
