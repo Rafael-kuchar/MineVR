@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v12)</h1>
+<h1>Torrão VR (v13)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para ver a barra.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
@@ -23,31 +23,67 @@ let W, H, pixels;
 const renderer=new THREE.WebGLRenderer(), gl=renderer.getContext();
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9fd8e8);
 
-// Mundo: um único InstancedMesh (muito mais leve)
+// Mundo: um InstancedMesh e um atlas (5 blocos x topo/lado/base)
 const geo=new THREE.BoxGeometry(S,S,S), edges=new THREE.EdgesGeometry(geo);
-// sombreado fixo por face
 const shade=[.8,.8,1,.55,.7,.7], colors=[];
 for(let i=0;i<24;i++){const k=shade[i>>2];colors.push(k,k,k)}
 geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-const cv=document.createElement('canvas');cv.width=cv.height=16;
-const cx=cv.getContext('2d');
-for(let x=0;x<16;x++)for(let y=0;y<16;y++){const v=190+Math.random()*65|0;cx.fillStyle=`rgb(${v},${v},${v})`;cx.fillRect(x,y,1,1)}
+for(let i=0;i<24;i++){const f=i>>2,row=f===2?2:f===3?0:1;geo.attributes.uv.setY(i,(geo.attributes.uv.getY(i)+row)/3)}
+const cv=document.createElement('canvas');cv.width=80;cv.height=48;const cx=cv.getContext('2d');
+const rnd=n=>Math.random()*n|0;
+const px=(t,row,x,y,c,v)=>{cx.fillStyle=`rgb(${c.map(k=>k+v).join()})`;cx.fillRect(t*16+x,(2-row)*16+y,1,1)};
+const GREEN=[104,170,66],DIRT=[138,98,66],STONE=[128,132,138],BARK=[104,78,48],CUT=[176,142,88],LEAF=[58,128,56];
+for(let row=0;row<3;row++)for(let x=0;x<16;x++){const fringe=2+rnd(4);for(let y=0;y<16;y++){
+  const v=rnd(30)-15;
+  px(0,row,x,y,row===2||(row===1&&y<fringe)?GREEN:DIRT,v);
+  px(1,row,x,y,DIRT,rnd(9)?v:35);
+  px(2,row,x,y,STONE,(y%5===0&&(x+y)%7<4)?-35:v/2);
+  const ring=Math.max(Math.abs(x-7.5),Math.abs(y-7.5))|0;
+  if(row===1)px(3,row,x,y,BARK,(x%4===0?-22:0)+v/2);else px(3,row,x,y,CUT,ring%2?-28:ring>6?-60:0);
+  px(4,row,x,y,LEAF,rnd(5)?v*2:-40);
+}}
 const tex=new THREE.CanvasTexture(cv);tex.magFilter=tex.minFilter=THREE.NearestFilter;tex.generateMipmaps=false;
-const cols=[0x74b84a,0x946241,0x8f969e,0x7a5230,0x3f8f46].map(c=>new THREE.Color(c));
-const world=new THREE.InstancedMesh(geo,new THREE.MeshBasicMaterial({map:tex,vertexColors:true}),2000);
+const cols=[0,1,2,3,4], MAX=3000;
+const worldGeo=geo.clone(), tile=new THREE.InstancedBufferAttribute(new Float32Array(MAX),1);
+worldGeo.setAttribute('tile',tile);
+const worldMat=new THREE.MeshBasicMaterial({map:tex,vertexColors:true});
+worldMat.onBeforeCompile=sh=>{sh.vertexShader='attribute float tile;\n'+sh.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvMapUv.x=(vMapUv.x+tile)/5.;')};
+const world=new THREE.InstancedMesh(worldGeo,worldMat,MAX);
 world.count=0;world.frustumCulled=false;scene.add(world);
-const mx=new THREE.Matrix4(), tmp=new THREE.Color();
-function changed(){world.instanceMatrix.needsUpdate=true;if(world.instanceColor)world.instanceColor.needsUpdate=true;world.boundingSphere=null}
-function add(p,m){if(world.count>=2000)return;const i=world.count++;world.setMatrixAt(i,mx.makeTranslation(p.x,p.y,p.z));world.setColorAt(i,cols[m]);changed()}
-function remove(i){const last=--world.count;world.getMatrixAt(last,mx);world.setMatrixAt(i,mx);world.getColorAt(last,tmp);world.setColorAt(i,tmp);changed()}
+const mx=new THREE.Matrix4();
+function changed(){world.instanceMatrix.needsUpdate=true;tile.needsUpdate=true;world.boundingSphere=null}
+function add(p,m){if(world.count>=MAX)return;const i=world.count++;world.setMatrixAt(i,mx.makeTranslation(p.x,p.y,p.z));tile.setX(i,m);changed()}
+function remove(i){const last=--world.count;world.getMatrixAt(last,mx);world.setMatrixAt(i,mx);tile.setX(i,tile.getX(last));changed()}
 const at=(x,y,z)=>new THREE.Vector3((x+.5)*S,(y+.5)*S,(z+.5)*S);
-for(let x=-8;x<8;x++)for(let z=-8;z<8;z++){
+for(let x=-12;x<12;x++)for(let z=-12;z<12;z++){
   add(at(x,-1,z),0);
-  if(Math.hypot(x,z)>6&&Math.sin(x*.9)+Math.cos(z*.7)>.8) add(at(x,0,z),(x+z)&1?1:2);
+  const h=Math.hypot(x,z)>8?Math.round(1.2+Math.sin(x*.5)+Math.cos(z*.4)):0;
+  for(let y=0;y<h;y++)add(at(x,y,z),y===h-1?0:1);
 }
-for(const [x,z] of [[-6,-5],[5,-6],[6,4]]){
+for(const [x,z] of [[-6,-5],[5,-6],[6,4],[-5,7]]){
   for(let y=0;y<4;y++)add(at(x,y,z),3);
-  for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){add(at(x+a,4,z+b),4);if(!a||!b)add(at(x+a,5,z+b),4)}
+  for(let a=-2;a<3;a++)for(let b=-2;b<3;b++)if(Math.abs(a*b)<4){add(at(x+a,4,z+b),4);if(Math.abs(a)<2&&Math.abs(b)<2)add(at(x+a,5,z+b),4)}
+}
+// céu: sol quadrado e nuvens planas
+const white=new THREE.MeshBasicMaterial({color:0xffffff});
+const sun=new THREE.Mesh(new THREE.BoxGeometry(2,2,.1),new THREE.MeshBasicMaterial({color:0xfff3a0}));
+sun.position.set(8,14,-18);sun.lookAt(0,0,0);scene.add(sun);
+for(const [x,z,w] of [[-8,-10,5],[4,-4,3],[10,8,6],[-10,6,4]]){const c=new THREE.Mesh(new THREE.BoxGeometry(w,.2,2),white);c.position.set(x,9,z);scene.add(c)}
+
+// andar no lugar e inclinar a cabeça para o lado
+const off=new THREE.Vector3();let avgY=null,up=false,steps=[],prevT=0;
+function move(m,time,tall){
+  const dt=Math.min((time-prevT)/1000,.1);prevT=time;
+  const y=m[13];avgY=avgY===null?y:avgY+(y-avgY)*Math.min(1,dt*2.5);
+  if(y-avgY>.012)up=true;
+  else if(up&&y-avgY<-.012){up=false;steps.push(time)}
+  steps=steps.filter(t=>time-t<1100);
+  let fx=-m[8],fz=-m[10];const n=Math.hypot(fx,fz)||1;fx/=n;fz/=n;
+  if(steps.length>=2&&time-steps[steps.length-1]<650){off.x+=fx*.8*dt;off.z+=fz*.8*dt}
+  const roll=tall?-m[5]:m[1]; // negativo: inclinado para a direita
+  if(Math.abs(roll)>.25){const k=-Math.sign(roll)*.6*dt;off.x+=-fz*k;off.z+=fx*k}
+  off.x=THREE.MathUtils.clamp(off.x,-2.8,2.8);off.z=THREE.MathUtils.clamp(off.z,-2.8,2.8);
+  m[12]+=off.x;m[14]+=off.z;
 }
 const cursor=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0xffffff}));
 cursor.scale.setScalar(1.06); scene.add(cursor);
@@ -70,7 +106,9 @@ hud.position.set(.038,0,.045);hud.rotation.x=-Math.PI/2;
 const slots=cols.map((c,i)=>{
   const bg=new THREE.Mesh(new THREE.PlaneGeometry(.052,.052),new THREE.MeshBasicMaterial({color:0x1d2b36,side:THREE.DoubleSide}));
   bg.position.x=.027+i*.054;bg.userData.slot=i;hud.add(bg);
-  const icon=new THREE.Mesh(new THREE.BoxGeometry(.026,.026,.016),new THREE.MeshBasicMaterial({map:tex,color:c}));
+  const ig=geo.clone().scale(.104,.104,.064);
+  for(let k=0;k<24;k++)ig.attributes.uv.setX(k,(ig.attributes.uv.getX(k)+i)/5);
+  const icon=new THREE.Mesh(ig,new THREE.MeshBasicMaterial({map:tex,vertexColors:true}));
   icon.raycast=()=>{};bg.add(icon);return bg});
 
 // Laser e mira da mão direita
@@ -132,7 +170,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 // Cópia da imagem da câmera para o detector de mãos
 let prog,fbo,buf,vao;
 function initCopy(cam){
-  const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
@@ -228,7 +266,7 @@ document.getElementById('go').onclick=async()=>{
     // A sessão precisa ser pedida logo no toque
     const session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['local-floor','camera-access']});
     await gl.makeXRCompatible();
-    const layer=new XRWebGLLayer(session,gl,{framebufferScaleFactor:.7,antialias:false});
+    const layer=new XRWebGLLayer(session,gl,{framebufferScaleFactor:.6,antialias:false});
     session.updateRenderState({baseLayer:layer});
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
@@ -246,10 +284,11 @@ document.getElementById('go').onclick=async()=>{
       const tall=fh>fw, w=tall?fh:fw, h=tall?fw:fh;
       quadMat.uniforms.rot.value=tall?1:0;
       head.matrix.fromArray(view.transform.matrix);
+      move(head.matrix.elements,time,tall);
       if(view.camera){
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
-        if(time-last>70){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
+        if(time-last>90){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
         animate();
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
       if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
