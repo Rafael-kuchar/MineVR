@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v35)</h1>
+<h1>Torrão VR (v36)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <button id="pc">Testar no PC</button>
@@ -176,7 +176,7 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
   new THREE.LineBasicMaterial({color:0xffffff,depthTest:false}));
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
-const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.25,.05);
+const shoulder=h=>{const v=V().set(h===R?.18:-.18,-.18,.05);
   if(deitado)v.applyAxisAngle(new THREE.Vector3(0,0,1),-Math.PI/2); // tela girada por código
   return v.applyMatrix4(head.matrix)};
 let lastFrame=0, erro='';
@@ -273,8 +273,47 @@ function grab(tex){
 let hands, type=1, target=null, hover=null;
 const ray=new THREE.Raycaster(), headQ=new THREE.Quaternion();
 const trocar=new URLSearchParams(location.search).has('trocar');
-function track(img,P,time){
-  const res=hands.detectForVideo(img,time);
+const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const CODIGO_WORKER=`let m;
+onmessage=async({data})=>{
+  try{
+    if(data.opcoes){const v=await import(data.lib+'/vision_bundle.mjs');
+      m=await v.HandLandmarker.createFromOptions(await v.FilesetResolver.forVisionTasks(data.lib+'/wasm'),data.opcoes);
+      postMessage({pronto:true});return}
+    const {landmarks,handedness,worldLandmarks}=m.detectForVideo(data.img,data.time);
+    postMessage({res:{landmarks,handedness,worldLandmarks},P:data.P,time:data.time});
+  }catch(e){postMessage({erro:String(e&&e.stack||e)})}
+};`;
+let ocupado=false, modo='';
+// o rastreamento roda num Worker para não segurar o desenho; se o celular recusar, roda como antes
+async function criarRastreador(opcoes,session){
+  ocupado=false;
+  let worker;
+  try{
+    worker=new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER],{type:'text/javascript'})));
+    await new Promise((ok,falha)=>{
+      const limite=setTimeout(()=>falha(new Error('tempo esgotado')),30000);
+      worker.onmessage=({data})=>{clearTimeout(limite);data.pronto?ok():falha(new Error(data.erro))};
+      worker.onerror=e=>{clearTimeout(limite);falha(new Error(e.message))};
+      worker.postMessage({lib:LIB,opcoes});
+    });
+    worker.onmessage=({data})=>{
+      ocupado=false;
+      if(data.erro){erro||=data.erro;return}
+      try{processar(data.res,data.P,data.time)}catch(e){erro||=e.stack||String(e)}
+    };
+    worker.onerror=e=>{ocupado=false;erro||=e.message};
+    session.addEventListener('end',()=>worker.terminate());
+    modo='separado';
+    return (img,P,time)=>{ocupado=true;worker.postMessage({img,P,time})};
+  }catch(e){
+    worker?.terminate();
+    modo='normal ('+e.message+')';
+    hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),opcoes);
+    return (img,P,time)=>processar(hands.detectForVideo(img,time),P,time);
+  }
+}
+function processar(res,P,time){
   res.landmarks.forEach((lm,n)=>{
     // na câmera traseira (sem espelho) o rótulo vem invertido
     const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
@@ -353,10 +392,9 @@ document.getElementById('go').onclick=async()=>{
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
     catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
-    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+(erro?' ERRO: '+erro:'')});
-    const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    hands=await HandLandmarker.createFromOptions(files,{runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.2,minHandPresenceConfidence:.15,minTrackingConfidence:.15,
-      baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}});
+    session.addEventListener('end',()=>{msg.textContent='Sessão encerrada. Câmera para as mãos: '+(camOk?'sim':'não')+'. Chão detectado: '+(noFloor?'não':'sim')+'.'+' Rastreamento: '+modo+'.'+(erro?' ERRO: '+erro:'')});
+    const rastrear=await criarRastreador({runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.2,minHandPresenceConfidence:.15,minTrackingConfidence:.15,
+      baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}},session);
     
     let last=0;
     session.requestAnimationFrame(function loop(time,frame){
@@ -371,7 +409,7 @@ document.getElementById('go').onclick=async()=>{
         camOk=true; binding??=new XRWebGLBinding(session,gl);
         if(!prog){initCopy(view.camera);renderer.resetState()}
         try{
-          if(time-last>120){last=time;track(grab(binding.getCameraImage(view.camera)),view.projectionMatrix,time)}
+          if(!ocupado&&time-last>90){last=time;rastrear(grab(binding.getCameraImage(view.camera)),view.projectionMatrix.slice(),time)}
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
