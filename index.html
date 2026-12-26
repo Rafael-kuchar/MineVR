@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v9)</h1>
+<h1>Torrão VR (v10)</h1>
 <p>Direita: soco quebra, polegar + médio coloca, pinça com o indicador escolhe o item. Esquerda: mostra a barra.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
@@ -60,17 +60,18 @@ function makeHand(sleeve){
     const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,vertexColors:true}));m.position.z=z;arm.add(m)};
   part(.07,.055,.11,.045,0xb9805c);part(.076,.061,.17,-.095,sleeve);
   // goal/now: posição, direção e mira, em relação à cabeça (ficam paradas se a mão sumir)
-  return {arm,dir:V(),goal:[V(),V(),V()],now:[V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0};
+  return {arm,dir:V(),goal:[V(),V(),V(),V()],now:[V(),V(),V(),V()],held:0,hist:[],punchAt:0,punch:0,seen:0};
 }
 const L=makeHand(0x2f7f8f), R=makeHand(0x2f7f8f);
 
 // Barra de itens na mão esquerda
-const hud=new THREE.Group();hud.visible=false;scene.add(hud);
+const hud=new THREE.Group();hud.visible=false;L.arm.add(hud);
+hud.position.set(.038,0,.045);hud.rotation.x=-Math.PI/2;
 const slots=cols.map((c,i)=>{
-  const bg=new THREE.Mesh(new THREE.PlaneGeometry(.052,.052),new THREE.MeshBasicMaterial({color:0x1d2b36}));
-  bg.position.x=(i-2)*.056;bg.userData.slot=i;hud.add(bg);
-  const icon=new THREE.Mesh(new THREE.BoxGeometry(.026,.026,.008),new THREE.MeshBasicMaterial({map:tex,color:c}));
-  icon.position.z=.006;icon.raycast=()=>{};bg.add(icon);return bg});
+  const bg=new THREE.Mesh(new THREE.PlaneGeometry(.052,.052),new THREE.MeshBasicMaterial({color:0x1d2b36,side:THREE.DoubleSide}));
+  bg.position.x=.027+i*.054;bg.userData.slot=i;hud.add(bg);
+  const icon=new THREE.Mesh(new THREE.BoxGeometry(.026,.026,.016),new THREE.MeshBasicMaterial({map:tex,color:c}));
+  icon.raycast=()=>{};bg.add(icon);return bg});
 
 // Laser e mira da mão direita
 const laser=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V()]),new THREE.LineBasicMaterial({color:0x35e0ff}));
@@ -82,19 +83,19 @@ cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
 function animate(){
+  headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
     h.now.forEach((v,i)=>v.lerp(h.goal[i],.35));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
-    const sh=shoulder(h);h.dir.copy(h.arm.position).sub(sh).normalize();
-    h.arm.lookAt(h.arm.position.clone().add(h.dir));
+    h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
+    const fz=h.now[1].clone().sub(h.now[0]).normalize();
+    const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
+    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)).premultiply(headQ);
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   hud.visible=L.arm.visible;
-  if(hud.visible){
-    hud.position.copy(L.arm.position).add(V().set(.176,0,.045).applyQuaternion(headQ.setFromRotationMatrix(head.matrix)));
-    hud.quaternion.copy(headQ);hud.updateMatrixWorld(true);
-  }
+  if(hud.visible)L.arm.updateMatrixWorld(true);
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
     const tip=R.arm.localToWorld(V().set(0,0,.1));
@@ -168,7 +169,7 @@ function handle(h,lm,P,time,right){
   h.seen=time;
   const d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*2/P[0],(lm[a].y-lm[b].y)*2/P[5]);
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
-  [0,9,5].forEach((i,k)=>{const l=lm[i],z=depth+l.z*.3;
+  [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
     h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
   if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
   if(!right)return;
