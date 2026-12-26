@@ -10,9 +10,10 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v18)</h1>
+<h1>Torrão VR (v19)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, pinça escolhe o item. Esquerda: feche a mão para abrir o inventário.</p>
 <button id="go">Entrar no modo Cardboard</button>
+<button id="pc">Testar no PC</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
@@ -115,17 +116,17 @@ const inv=new THREE.Group();inv.visible=false;scene.add(inv);
 let hot=[0,1,2,3,6,null,null,null,null], sel=1;
 const store=[...Array(27)].map((_,i)=>i<N?i:null);
 const flatMat=c=>new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide});
-const icons=[...Array(N)].map((_,i)=>{const g=geo.clone().scale(.028/S,.028/S,.018/S);
+const icons=[...Array(N)].map((_,i)=>{const g=geo.clone().scale(.028/S,.028/S,.001/S);
   for(let k=0;k<24;k++)g.attributes.uv.setX(k,(g.attributes.uv.getX(k)+i)/N);return g});
 const iconMat=new THREE.MeshBasicMaterial({map:tex,vertexColors:true});
-function cube(size,color){const g=new THREE.BoxGeometry(size*.94,size*.94,.008);
+function cube(size,color){const g=new THREE.BoxGeometry(size*.94,size*.94,.001);
   const m=new THREE.Mesh(g,flatMat(color));m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color:0x8b9096})));return m}
 function button(parent,list,x,y,size,pick){
   const b=cube(size,0x4a4d52);
   b.position.set(x,y,.004);b.userData.size=size;b.userData.pick=pick;parent.add(b);list.push(b);return b}
 function icon(b,id){
   if(id==null){if(b.userData.icon)b.userData.icon.visible=false;return}
-  if(!b.userData.icon){b.userData.icon=new THREE.Mesh(icons[id],iconMat);b.add(b.userData.icon)}
+  if(!b.userData.icon){b.userData.icon=new THREE.Mesh(icons[id],iconMat);b.userData.icon.position.z=.002;b.add(b.userData.icon)}
   b.userData.icon.geometry=icons[id];b.userData.icon.visible=true;
   b.userData.icon.scale.setScalar(b.userData.size/.06)}
 const barBtns=[], invBtns=[], barSlots=[], invSlots=[];
@@ -167,18 +168,24 @@ const cross=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(
 cross.renderOrder=9;cross.visible=false;scene.add(cross);
 
 const shoulder=h=>V().set(h===R?.18:-.18,-.25,.05).applyMatrix4(head.matrix);
-let lastFrame=0;
+let lastFrame=0, grude=null;
 function animate(){
-  const t=performance.now(), smooth=1-Math.exp(-Math.min(t-lastFrame,100)/100);lastFrame=t;
+  const t=performance.now(), dt=Math.min(t-lastFrame,100);lastFrame=t;
   headQ.setFromRotationMatrix(head.matrix);
   for(const h of [L,R]){
     if(!h.arm.visible)continue;
+    // estabilização: parada filtra forte o tremor, movimento rápido responde quase direto
+    const k=THREE.MathUtils.clamp((h.now[0].distanceTo(h.goal[0])-.008)/.07,0,1);
+    const smooth=1-Math.exp(-dt/(220-180*k));
     h.now.forEach((v,i)=>v.lerp(h.goal[i],smooth));
     h.arm.position.copy(h.now[0]).applyMatrix4(head.matrix);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
-    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)).premultiply(headQ);
+    const q=new THREE.Quaternion().setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
+    if(!h.q)h.q=q.clone();
+    h.q.slerp(q,1-Math.exp(-dt/(200-140*THREE.MathUtils.clamp(h.q.angleTo(q)/.6,0,1))));
+    h.arm.quaternion.copy(headQ).multiply(h.q);
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
@@ -190,10 +197,13 @@ function animate(){
   }
   inv.visible=L.arm.visible&&L.fist;
   if(inv.visible){
-    inv.quaternion.copy(headQ);inv.scale.setScalar(.8);
-    inv.position.copy(L.arm.position).add(V().set(.27,.04,0).applyQuaternion(headQ));
+    // ao abrir, fica à direita da mão e de frente; depois gira e anda junto, como se estivesse grudado
+    if(!grude){const volta=L.arm.quaternion.clone().invert();
+      grude={q:volta.clone().multiply(headQ),p:V().set(.27,.04,0).applyQuaternion(headQ).applyQuaternion(volta)}}
+    inv.quaternion.copy(L.arm.quaternion).multiply(grude.q);inv.scale.setScalar(.8);
+    inv.position.copy(grude.p).applyQuaternion(L.arm.quaternion).add(L.arm.position);
     inv.updateMatrixWorld(true);
-  }else{bagPage.visible=true;freePage.visible=false}
+  }else{grude=null;bagPage.visible=true;freePage.visible=false}
   if(hud.visible)L.arm.updateMatrixWorld(true);
   if(R.arm.visible){
     R.arm.updateMatrixWorld(true);
@@ -271,7 +281,7 @@ function handle(h,lm,w,P,time,right){
   const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
   [0,9,5,17].forEach((i,k)=>{const l=lm[i],z=depth+l.z*2*depth/P[0];
     h.goal[k].set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)});
-  if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.arm.visible=true}
+  if(!h.arm.visible){h.now.forEach((v,i)=>v.copy(h.goal[i]));h.q=null;h.arm.visible=true}
   // mão fechada: pontas dos dedos voltadas para o pulso (em 3D)
   const far=i=>Math.hypot(w[i].x-w[0].x,w[i].y-w[0].y,w[i].z-w[0].z);
   const nClosed=[8,12,16,20].filter(i=>far(i)<far(i-2)*1.05).length, closed=nClosed>=3;
@@ -375,6 +385,83 @@ document.getElementById('go').onclick=async()=>{
     session.addEventListener('select',()=>act(1)); // botão do Cardboard
   }catch(e){msg.textContent='Não foi possível iniciar: '+e.message+'. Use o Chrome em um Android com ARCore, por HTTPS.'}
 };
+// ===== Modo PC (teste): simula cabeça 6DOF e mãos, usando a mesma lógica de gestos =====
+document.getElementById('pc').onclick=()=>{
+  renderer.setSize(innerWidth,innerHeight);
+  const view=renderer.domElement;view.style.cssText='position:fixed;left:0;top:0;z-index:1';document.body.append(view);
+  const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.02,50);
+  addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+  const help=document.createElement('pre');
+  help.style.cssText='position:fixed;left:8px;top:0;z-index:2;font:13px/1.4 monospace;background:#0009;padding:8px;pointer-events:none';
+  document.body.append(help);
+  const texto=`Clique: prende o mouse (Esc solta) | mouse: olhar
+WASD: mover | Espaço/Shift: subir/descer | Q/E: inclinar a cabeça
+R (segurar): andar no lugar
+Botão esquerdo: soco fechado (quebra) | direito: mão aberta (coloca)
+F (segurar): pinça | C (segurar): fecha a mão esquerda (inventário)
+Setas: mover a mão direita | H: esconder mãos | G: botão do Cardboard
+X: resetar | T: ocultar ajuda`;
+  const keys={}, pos=new THREE.Vector3(0,1.5,0), rot=new THREE.Euler(0,0,0,'YXZ'), mao={x:.16,y:-.15};
+  let soco=null, semMaos=false, last=0, prev=performance.now();
+  addEventListener('keydown',e=>{
+    if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault();
+    keys[e.code]=true;if(e.repeat)return;
+    if(e.code==='KeyH'){semMaos=!semMaos;if(semMaos)for(const h of [L,R]){h.arm.visible=false;h.fist=false;h.held=0;h.hist=[]}
+      if(semMaos){laser.visible=false;hover=null}}
+    if(e.code==='KeyG')act(1);
+    if(e.code==='KeyT')help.hidden=!help.hidden;
+    if(e.code==='KeyX'){pos.set(0,1.5,0);rot.set(0,0,0);off.set(0,0,0);mao.x=.16;mao.y=-.15}
+  });
+  addEventListener('keyup',e=>keys[e.code]=false);
+  addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+  view.addEventListener('contextmenu',e=>e.preventDefault());
+  view.addEventListener('mousedown',e=>{
+    if(document.pointerLockElement!==view){view.requestPointerLock();return}
+    if((e.button===0||e.button===2)&&!soco)soco={t:performance.now(),aberta:e.button===2};
+  });
+  addEventListener('mousemove',e=>{
+    if(document.pointerLockElement!==view)return;
+    rot.y-=e.movementX*.0025;rot.x=THREE.MathUtils.clamp(rot.x-e.movementY*.0025,-1.5,1.5);
+  });
+  // Gera pontos falsos no formato do MediaPipe
+  function falsa(h,X,Y,D,D0,fechada,pinca,time,right){
+    const P=cam.projectionMatrix.elements, u=X/D0, v=Y/D0, m=.09/D, lado=right?-1:1;
+    const pt=(du=0,dv=0,dz=0)=>({x:((u+du)*P[0]+1)/2,y:(1-(v+dv)*P[5])/2,z:dz*P[0]/(2*D)});
+    const lm=Array.from({length:21},()=>pt());
+    lm[9]=pt(0,m,.06);lm[5]=pt(lado*m*.28,m,.06);lm[17]=pt(-lado*m*.28,m,.06);
+    lm[4]=pt(lado*m,m*.5);lm[8]=pinca?lm[4]:pt(lado*m*.3,m*1.8,.06);
+    const w=Array.from({length:21},()=>({x:0,y:0,z:0}));
+    for(const i of [8,12,16,20]){w[i-2].y=1;w[i].y=fechada?.5:2}
+    handle(h,lm,w,P,time,right);
+  }
+  renderer.setAnimationLoop(()=>{
+    const time=performance.now(), dt=Math.min((time-prev)/1000,.1);prev=time;
+    const k=n=>keys[n]?1:0, f=k('KeyW')-k('KeyS'), s=k('KeyD')-k('KeyA'), sin=Math.sin(rot.y), cos=Math.cos(rot.y);
+    pos.x+=(-sin*f+cos*s)*2*dt;pos.z+=(-cos*f-sin*s)*2*dt;
+    pos.y+=(k('Space')-k('ShiftLeft'))*dt;
+    rot.z=(k('KeyQ')-k('KeyE'))*.35;
+    mao.x=THREE.MathUtils.clamp(mao.x+(k('ArrowRight')-k('ArrowLeft'))*.35*dt,-.3,.35);
+    mao.y=THREE.MathUtils.clamp(mao.y+(k('ArrowUp')-k('ArrowDown'))*.35*dt,-.3,.2);
+    const p=pos.clone();if(keys.KeyR)p.y+=Math.sin(time/1000*Math.PI*4)*.03;
+    head.matrix.compose(p,new THREE.Quaternion().setFromEuler(rot),new THREE.Vector3(1,1,1));
+    move(head.matrix.elements,time,false);
+    if(!semMaos){
+      if(time-last>90){
+        last=time;
+        const dur=soco?time-soco.t:0;if(dur>450)soco=null;
+        const D=soco?.35+.22*Math.min(1,dur/180):.35;
+        const pinca=!!keys.KeyF&&!soco;
+        falsa(R,mao.x,mao.y,D,.35,!!soco&&!soco.aberta,pinca,time,true);
+        falsa(L,-.2,-.13,.4,.4,!!keys.KeyC,false,time,false);
+      }
+      animate();
+    }else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix));
+    help.textContent=texto+`\n\nposição: ${[12,13,14].map(i=>head.matrix.elements[i].toFixed(2)).join('  ')} | bloco: ${sel+1}`;
+    head.matrix.decompose(cam.position,cam.quaternion,cam.scale);
+    renderer.render(scene,cam);
+  });
+};
+
 navigator.xr?.isSessionSupported('immersive-ar').then(ok=>{
   msg.textContent=ok?'AR disponível. Deite o celular e toque no botão.':'Este Chrome diz que não há suporte a AR. Verifique o "Google Play Services para RA".'});
 if(!navigator.xr) msg.textContent=isSecureContext?'Este navegador não tem WebXR. Abra no Chrome para Android.':'A página precisa ser aberta por HTTPS.';
