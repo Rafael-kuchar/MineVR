@@ -10,8 +10,8 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v5)</h1>
-<p>Polegar + indicador quebra. Polegar + médio coloca. Polegar + anelar troca o bloco.</p>
+<h1>Torrão VR (v6)</h1>
+<p>Soco curto para a frente quebra. Polegar + médio coloca. Polegar + anelar troca o bloco.</p>
 <button id="go">Entrar no modo Cardboard</button>
 <p id="msg">Deite o celular, deixe a câmera descoberta e ande com cuidado.</p>
 <script type="module">
@@ -60,9 +60,12 @@ part(.07,.055,.11,.045,0xb9805c);  // mão
 part(.076,.061,.17,-.095,0x7a4fa3); // manga
 const goalArm=new THREE.Vector3(), goalLook=new THREE.Vector3(), goalAim=new THREE.Vector3();
 const look=new THREE.Vector3(), aimAt=new THREE.Vector3();
+const armL=new THREE.Vector3(), lookL=new THREE.Vector3(), aimL=new THREE.Vector3();
+let hist=[], lastPunch=0;
 function animate(){
   if(!arm.visible)return;
-  arm.position.lerp(goalArm,.35);look.lerp(goalLook,.35);aimAt.lerp(goalAim,.35);
+  armL.lerp(goalArm,.35);lookL.lerp(goalLook,.35);aimL.lerp(goalAim,.35);
+  arm.position.copy(armL).applyMatrix4(head.matrix);look.copy(lookL).applyMatrix4(head.matrix);aimAt.copy(aimL).applyMatrix4(head.matrix);
   arm.lookAt(look); if(!held)aim(aimAt);
   punch*=.8; arm.translateZ(punch*.06); // soco ao reconhecer o gesto
 }
@@ -112,17 +115,22 @@ let hands, held=0, type=1, target=null, seen=0;
 const ray=new THREE.Raycaster();
 function track(img,P,time){
   const L=hands.detectForVideo(img,time).landmarks[0];
-  if(!L){if(time-seen>800){arm.visible=false;held=0}return}
+  if(!L){if(time-seen>300){held=0;hist=[]}return} // o braço fica parado
   seen=time;
   const d=(a,b)=>Math.hypot((L[a].x-L[b].x)*2/P[0],(L[a].y-L[b].y)*2/P[5]);
-  const palm=d(0,9), depth=.09/palm;
+  const palm=Math.max(d(0,9),d(5,17)*1.3), depth=.09/palm;
   const point=(i,v)=>{const l=L[i],z=depth+l.z*.3;
-    return v.set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z).applyMatrix4(head.matrix)};
+    return v.set((l.x*2-1+P[8])*z/P[0],(1-l.y*2+P[9])*z/P[5],-z)};
   point(0,goalArm);point(9,goalLook);point(5,goalAim);
-  if(!arm.visible){arm.position.copy(goalArm);look.copy(goalLook);aimAt.copy(goalAim);arm.visible=true}
+  if(!arm.visible){armL.copy(goalArm);lookL.copy(goalLook);aimL.copy(goalAim);arm.visible=true}
   const g=[8,12,16].findIndex(f=>d(4,f)<palm*(held?.6:.4))+1;
-  if(g&&!held) act(g);
-  held=g;
+  if(g>1&&!held) act(g);
+  held=g>1?g:0;
+  // soco: a mão se afasta rápido da câmera
+  hist=hist.filter(h=>time-h.t<350);
+  const near=Math.min(depth,...hist.map(h=>h.z));
+  if(!held&&time-lastPunch>500&&depth-near>.05&&depth>near*1.15){lastPunch=time;hist=[];act(1)}
+  else hist.push({t:time,z:depth});
 }
 function aim(point){
   const o=new THREE.Vector3().setFromMatrixPosition(head.matrix);
