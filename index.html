@@ -10,7 +10,7 @@ button{font:inherit;font-weight:700;padding:14px 22px;border:0;background:#f2c14
 </style>
 </head>
 <body>
-<h1>Torrão VR (v47)</h1>
+<h1>Torrão VR (v48)</h1>
 <p>Direita: soquinho com a mão fechada quebra, com a mão aberta coloca, com a espada na mão, balance o punho para atacar. Esquerda: feche a mão para abrir o inventário. No inventário, faça pinça num item para pegar e outra pinça para soltar.</p>
 <p><label>Resolução 3D: <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="65"></label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (mais nítido, menos FPS)</label></p>
@@ -396,7 +396,7 @@ const coracaoCv=document.createElement('canvas');coracaoCv.width=81;coracaoCv.he
 const coracaoTex=new THREE.CanvasTexture(coracaoCv);coracaoTex.magFilter=coracaoTex.minFilter=THREE.NearestFilter;coracaoTex.generateMipmaps=false;
 const coracoes={};let vidaDesenhada=null;
 const adesivo=new THREE.Mesh(new THREE.PlaneGeometry(.225,.025),new THREE.MeshBasicMaterial({map:coracaoTex,alphaTest:.5}));
-adesivo.position.set(.0418,0,-.045);adesivo.rotation.y=Math.PI/2;L.arm.add(adesivo);
+adesivo.position.set(.0418,0,-.045);adesivo.rotation.y=Math.PI/2;adesivo.rotateZ(Math.PI);L.arm.add(adesivo);
 const MOLDE=['.00...00.','0rr0.0rr0','0rwrrrrr0','0rrrrrrr0','.0rrrrr0.','..0rrr0..','...0r0...','....0....','.........'];
 function pintar(x,tipo){
   const g=coracaoCv.getContext('2d');
