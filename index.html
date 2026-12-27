@@ -1267,9 +1267,6 @@ function animate(){
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     (h.reta||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
-    // boost: depois de ~35° da posição "para a frente", o braço gira 1,6x, para virar até você sem torcer tanto o pulso
-    {const frente=V().set(0,0,-1).applyQuaternion(headQ), ang=frente.angleTo(fz), extra=Math.min(Math.max(0,ang-.6)*.6,Math.max(0,2.97-ang)), eixo=frente.cross(fz);
-      if(extra>0&&eixo.lengthSq()>1e-6){eixo.normalize();fz.applyAxisAngle(eixo,extra);fx.applyAxisAngle(eixo,extra)}}
     h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
