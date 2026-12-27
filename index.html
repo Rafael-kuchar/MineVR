@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v106</div>
+<div id="versao">MineVR v107</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1261,7 +1261,7 @@ function animate(){
     tA.copy(h.vel).multiplyScalar(idade<300?Math.min(idade+20,140)/1000*ganho*PREVER:0).clampLength(0,.08);
     // mão sumida: volta a ficar parada em relação à cabeça
     tQ.identity();if(t-h.seen>800)tQ.copy(h.q).invert().premultiply(headQ);
-    const k=1-Math.exp(-dt/14);
+    const k=1-Math.exp(-dt/(modo==='LITE'?45:14)); // o lite trava o desenho: desliza mais
     h.now.forEach((v,i)=>v.lerp(tB.copy(h.goal[i]).applyQuaternion(tQ).add(tA),k));
     h.arm.position.setFromMatrixPosition(head.matrix).add(h.now[0]);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
@@ -1269,7 +1269,7 @@ function animate(){
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     (h.reta||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     // o giro desliza até a última leitura, em vez de pular (a IA lê poucas vezes por segundo)
-    h.arm.quaternion.slerp((h.giro||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)),1-Math.exp(-dt/50));
+    h.arm.quaternion.slerp((h.giro||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)),1-Math.exp(-dt/(modo==='LITE'?80:50)));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
@@ -1467,14 +1467,14 @@ async function criarLite(session){
   maos.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.3,minTrackingConfidence:.2,selfieMode:false});
   let atual=null;
   maos.onResults(r=>{if(!atual)return;const {P,q,time,t0}=atual,lm=r.multiHandLandmarks||[];
-    receber({res:{landmarks:lm,worldLandmarks:r.multiHandWorldLandmarks||[],handedness:(r.multiHandedness||[]).map(m=>[{categoryName:m.label,score:m.score}])},P,q,time,ms:performance.now()-t0})});
+    receber({res:{landmarks:lm,worldLandmarks:r.multiHandWorldLandmarks||[],handedness:(r.multiHandedness||[]).map(m=>[{categoryName:m.label==='Right'?'Left':'Right',score:m.score}])},P,q,time,ms:performance.now()-t0})});
   await prazo(maos.initialize(),30000);
   const cv=document.createElement('canvas'),c=cv.getContext('2d');
   session.addEventListener('end',()=>maos.close());
   modo='LITE';
   return (P,q,time)=>{if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
     c.putImageData(new ImageData(pixels,W,H),0,0);atual={P,q,time,t0:performance.now()};
-    maos.send({image:cv}).catch(e=>{erro||=e.message||String(e)}).finally(()=>ocupado=false)};
+    maos.send({image:cv}).catch(e=>{erro||=e.message||String(e)}).finally(()=>setTimeout(()=>ocupado=false,30))}; // respiro pro desenho do jogo entre leituras
 }
 async function criarRastreador(opcoes,session){
   ocupado=false;soltar();ant=ultimo=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
