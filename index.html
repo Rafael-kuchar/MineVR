@@ -1440,11 +1440,19 @@ onmessage=async({data})=>{
     // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 0,7 s)
     const sonda=!!um&&!duas&&data.time-ult>200;if(sonda)ult=data.time;
     const ambos=!um||duas||sonda||data.time<ate, t0=performance.now();
-    const r=(ambos?dois:um).detectForVideo(new ImageData(new Uint8ClampedArray(data.buf),data.w,data.h),data.time);
+    let px=new Uint8ClampedArray(data.buf),w=data.w,h=data.h;
+    if(data.gira){const a=new Uint32Array(data.buf),b=new Uint32Array(w*h);
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++)b[(w-1-x)*h+y]=a[y*w+x];
+      px=new Uint8ClampedArray(b.buffer);w=data.h;h=data.w}
+    const r=(ambos?dois:um).detectForVideo(new ImageData(px,w,h),data.time);
+    if(data.gira){ // devolve os pontos para a imagem original
+      for(const lm of r.landmarks)for(const p of lm){const x=p.x;p.x=1-p.y;p.y=x;p.z*=data.h/data.w}
+      for(const lm of r.worldLandmarks)for(const p of lm){const x=p.x;p.x=-p.y;p.y=x}}
     if(r.landmarks.length>1){duas=true;perdas=0}else if(duas&&++perdas>=4)duas=false;
     // sumiu uma mão: procura as duas em todo quadro pelos próximos 3 s
-    if(!(sonda&&r.landmarks.length<2)){if(r.landmarks.length<tinha)ate=data.time+3000;tinha=r.landmarks.length}
-    const res=sonda&&r.landmarks.length<2?null:{landmarks:r.landmarks,handedness:r.handedness,worldLandmarks:r.worldLandmarks};
+    const jogaFora=sonda&&tinha>0&&r.landmarks.length<2;
+    if(!jogaFora){if(r.landmarks.length<tinha)ate=data.time+3000;tinha=r.landmarks.length}
+    const res=jogaFora?null:{landmarks:r.landmarks,handedness:r.handedness,worldLandmarks:r.worldLandmarks};
     postMessage({res,buf:data.buf,P:data.P,q:data.q,time:data.time,ms:performance.now()-t0},[data.buf]);
   }catch(e){postMessage({erro:String(e&&e.stack||e)})}
 };`;
@@ -1469,7 +1477,7 @@ async function criarRastreador(opcoes,session){
         worker.postMessage({lib:LIB,opcoes:o});
       });
       let sobra=null; // o buffer vai e volta do Worker, sem alocar 300 KB a cada leitura
-      const enviar=(P,q,time)=>{const b=sobra||new ArrayBuffer(W*H*4);sobra=null;new Uint8ClampedArray(b).set(pixels);worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
+      const enviar=(P,q,time)=>{const b=sobra||new ArrayBuffer(W*H*4);sobra=null;new Uint8ClampedArray(b).set(pixels);worker.postMessage({buf:b,w:W,h:H,P,q,time,gira:deitado},[b])};
       worker.onmessage=({data})=>{
         ocupado=false;if(data.buf&&data.buf.byteLength===W*H*4)sobra=data.buf;
         if(data.erro){erro||=data.erro;return}
@@ -1539,9 +1547,12 @@ function quadro(m,rastrear){
   if(!ocupado){ocupado=true;est.pedido=performance.now();rastrear(m.P,m.q.toArray(),m.t)}
 }
 function aplica(h,m){
-  const {p,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
+  const {p,w,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
   h.prof+=(h.alvo-h.prof)*(nova?1:.5);
   const pt=p.map(([u,v,lz])=>{const z=h.prof*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z)});
+  // orientação: vem do modelo 3D da mão (o z da imagem achata a mão apontada pra frente e ela entorta pra dentro)
+  const raio=new THREE.Quaternion().setFromUnitVectors(V().set(0,0,-1),pt[0].clone().normalize());
+  for(let i=1;i<4;i++)pt[i].set(w[i].x-w[0].x,w[0].y-w[i].y,w[0].z-w[i].z).applyQuaternion(raio).add(pt[0]);
   // desloca a mão inteira (sem esticar o formato) e só então gira para o mundo
   const gx=pt[0].x*(GANHO-1), gy=pt[0].y*(GANHO-1);
   for(const v of pt){v.x+=gx;v.y+=gy;v.applyQuaternion(m.q)}
@@ -1550,13 +1561,45 @@ function aplica(h,m){
   h.goal.forEach((g,i)=>g.lerp(pt[i],a));
   h.ult.copy(pt[0]);h.quando=m.t;h.q.copy(m.q);
 }
+// centro da palma e tamanho dela na imagem
+const palma=(p,P)=>{const d=(a,b)=>Math.hypot((p[a].x-p[b].x)*2/P[0],(p[a].y-p[b].y)*2/P[5]);
+  return {x:[0,5,9,17].reduce((s,i)=>s+p[i].x,0)/4, y:[0,5,9,17].reduce((s,i)=>s+p[i].y,0)/4, t:Math.max(d(0,9),d(5,17)*1.3)}};
+const longe=(a,b,P)=>Math.hypot((a.x-b.x)*2/P[0],(a.y-b.y)*2/P[5])/Math.max(a.t,b.t);
+// onde essa mão do jogo está agora na imagem (última leitura + fluxo)
+function onde(h){
+  if(!h.det||!h.c)return null;
+  return {x:h.c.x+h.acum.x-h.det.bx, y:h.c.y+h.acum.y-h.det.by, t:h.c.t}}
+function esconder(h){
+  h.arm.visible=false;h.det=h.caixa=h.c=null;h.held=0;h.hist=[];h.z3=[];h.fist=false;h.flips=0;h.troca=0;
+  if(h===R){laser.visible=cross.visible=false;hover=null}}
 function processar(res,P,time,q){
-  res.landmarks.forEach((lm,n)=>{
+  // a IA às vezes devolve a mesma mão duas vezes: fica só com a mais confiável
+  const achadas=[];
+  res.landmarks.map((lm,n)=>({lm,n,c:palma(lm,P),nota:res.handedness[n][0].score}))
+    .sort((a,b)=>b.nota-a.nota)
+    .forEach(m=>{if(achadas.every(o=>longe(o.c,m.c,P)>.7))achadas.push(m)});
+  for(const m of achadas){
     // na câmera traseira (sem espelho) o rótulo vem invertido
-    const right=(res.handedness[n][0].categoryName==='Right')!==trocar;
-    const papel=right!==!!window.canhoto;handle(papel?R:L,lm,res.worldLandmarks[n],P,time,papel,q);
-  });
-  for(const h of [L,R]) if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[];h.det=h.caixa=null}
+    const right=(res.handedness[m.n][0].categoryName==='Right')!==trocar;
+    m.rotulo=right!==!!window.canhoto?R:L;
+    // quem já estava nesse lugar continua sendo a mesma mão, mesmo se o rótulo piscar
+    const perto=[L,R].map(h=>({h,a:onde(h)})).filter(o=>o.a&&longe(o.a,m.c,P)<1.2).sort((a,b)=>longe(a.a,m.c,P)-longe(b.a,m.c,P))[0];
+    m.h=perto?perto.h:m.rotulo;
+    // se o rótulo discordar várias leituras seguidas, aí sim troca
+    if(achadas.length===1&&m.h!==m.rotulo&&m.nota>.8){if((m.h.troca=(m.h.troca||0)+1)>=10){esconder(m.h);m.h=m.rotulo}}
+    else m.h.troca=0;
+  }
+  if(achadas.length>1&&achadas[0].h===achadas[1].h)achadas[1].h=achadas[0].h===L?R:L;
+  for(const m of achadas){
+    handle(m.h,m.lm,res.worldLandmarks[m.n],P,time,m.h===R,q);m.h.c=m.c;
+  }
+  for(const h of [L,R]){
+    if(achadas.some(m=>m.h===h))continue;
+    const a=onde(h);
+    // fantasma em cima da outra mão, ou mão sumida há mais de 1,5 s: some
+    if(h.arm.visible&&(time-h.seen>1500||achadas.some(m=>a?longe(a,m.c,P)<1.2:h.arm.position.distanceTo(m.h.arm.position)<.16)))esconder(h);
+    else if(time-h.seen>500){h.held=0;h.hist=[];h.z3=[];h.det=h.caixa=null}
+  }
 }
 const alfa=(s,hz)=>1/(1+1/(6.283*hz*s));
 function handle(h,lm,w,P,time,right,q){
@@ -1567,7 +1610,7 @@ function handle(h,lm,w,P,time,right,q){
   h.alvo=nova?depth:h.alvo+(depth-h.alvo)*.6;if(nova){h.prof=depth;h.quando=0}
   // onde a mão estava no quadro que a IA analisou; o fluxo leva de lá até agora
   const b=h.trilha.find(e=>e[0]===time), bx=b?b[1]:h.acum.x, by=b?b[2]:h.acum.y;
-  h.det={p:[0,9,5,17].map(i=>[lm[i].x,lm[i].y,lm[i].z]),bx,by};
+  h.det={p:[0,9,5,17].map(i=>[lm[i].x,lm[i].y,lm[i].z]),w:[0,9,5,17].map(i=>w[i]),bx,by};
   if(ant){const g=ant[0], xs=h.det.p.map(p=>p[0]+h.acum.x-bx), ys=h.det.p.map(p=>p[1]+h.acum.y-by),
     lado=(v,n)=>Math.max(7,Math.min(30,(Math.max(...v)-Math.min(...v))*n*.65)), meio=(v,n)=>(Math.max(...v)+Math.min(...v))/2*n;
     h.caixa={x:meio(xs,g.w),y:meio(ys,g.h),rx:lado(xs,g.w),ry:lado(ys,g.h)}}
