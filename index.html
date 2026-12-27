@@ -71,6 +71,7 @@ if(gl){
 <div id="opcoes" hidden>
 <p>Right hand: punch with a closed fist to break, with an open hand to place; holding the sword, swing to attack. Pinch to use or equip. Left hand: close it to open the inventory. Pinch an item to pick it up and pinch again to drop it.</p>
 <p><label>Max 3D resolution (lowers itself if FPS drops): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label><br><label><input id="autores" type="checkbox" checked> Auto resolution</label></p>
+<p><label><input id="tw" type="checkbox"> Timewarp</label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (sharper, lower FPS)</label></p>
 <p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
 <p><label>Sharpness: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
@@ -82,7 +83,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v110</div>
+<div id="versao">MineVR v111</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1269,7 +1270,7 @@ function animate(){
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     (h.reta||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
     // o giro desliza até a última leitura, em vez de pular (a IA lê poucas vezes por segundo)
-    h.arm.quaternion.slerp((h.giro||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)),1-Math.exp(-dt/50));
+    h.arm.quaternion.slerp((h.giro||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)),1-Math.exp(-dt/18));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
@@ -1311,14 +1312,15 @@ function animate(){
 const head=new THREE.Object3D(); head.matrixAutoUpdate=false;
 const eye=new THREE.PerspectiveCamera(90,1,.02,400);
 let rt;
-const quadMat=new THREE.ShaderMaterial({uniforms:{t:{value:null},rot:{value:0},off:{value:.167},nit:{value:.5},px:{value:new THREE.Vector2()}},
+const quadMat=new THREE.ShaderMaterial({uniforms:{t:{value:null},rot:{value:0},off:{value:.167},nit:{value:.5},px:{value:new THREE.Vector2()},warp:{value:new THREE.Matrix3()},tg:{value:new THREE.Vector2(1,1)}},
 vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
-fragmentShader:`uniform sampler2D t;uniform float rot;uniform float off;uniform float nit;uniform vec2 px;varying vec2 v;void main(){
+fragmentShader:`uniform sampler2D t;uniform float rot;uniform float off;uniform float nit;uniform vec2 px;uniform mat3 warp;uniform vec2 tg;varying vec2 v;void main(){
 vec2 s=rot>.5?vec2(1.-v.y,v.x):v;
 float side=step(.5,s.x);float c=.5+(side*2.-1.)*off;vec2 p=vec2((s.x-c)*4.,s.y*2.-1.);
 float r=dot(p,p);p*=1.+.18*r+.12*r*r;vec2 q=p*.5+.5;
 if(q.x<0.||q.x>1.||q.y<0.||q.y>1.)gl_FragColor=vec4(0,0,0,1);
-else{vec2 u=vec2((q.x+side)*.5,q.y);vec3 e=texture2D(t,u).rgb;
+else{vec3 dr=warp*vec3((q*2.-1.)*tg,-1.);vec2 qw=clamp(dr.xy/max(-dr.z,.1)/tg*.5+.5,.002,.998);
+vec2 u=vec2((qw.x+side)*.5,qw.y);vec3 e=texture2D(t,u).rgb;
 if(nit>0.){ // RCAS (FSR 1)
 vec3 a=texture2D(t,u+vec2(0.,px.y)).rgb,b=texture2D(t,u-vec2(0.,px.y)).rgb,l=texture2D(t,u-vec2(px.x,0.)).rgb,d=texture2D(t,u+vec2(px.x,0.)).rgb;
 vec3 mn=min(min(a,b),min(l,d)),mxc=max(max(a,b),max(l,d));
@@ -1369,7 +1371,8 @@ void main(){
   gl_FragColor=vec4(clamp(ac/aw,mn,mx),1.);
 }`});
 const easu=new THREE.Mesh(new THREE.PlaneGeometry(2,2),easuMat);easu.frustumCulled=false;
-let rt2;
+let rt2, pulou=false;
+const twQ=new THREE.Quaternion();
 // centros das lentes a 50 mm; a largura da tela é estimada (ajuste com ?largura=155)
 const LENTES=50;
 const largura=Number(new URLSearchParams(location.search).get('largura'))||Math.max(screen.width,screen.height)*25.4/160;
@@ -1775,7 +1778,15 @@ document.getElementById('go').onclick=async()=>{
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
       estat(time);
-      if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
+      const recriou=!rt||rt.width!==w||rt.height!==h;
+      if(recriou){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
+      // timewarp: desenha o mundo um quadro sim, um não; no outro, gira a última imagem junto com a cabeça
+      const camQ=new THREE.Quaternion().setFromRotationMatrix(head.matrix).multiply(
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),(tall?-Math.PI/2:0)+inclinacao()));
+      pulou=document.getElementById('tw').checked&&!recriou&&!pulou;
+      if(!pulou){
+      twQ.copy(camQ);
+      const ty=Math.tan((90+(window.fov||0))*Math.PI/360);quadMat.uniforms.tg.value.set(ty*w/2/h,ty);
       rt.scissorTest=true;
       // as matrizes do mundo são calculadas uma vez só para os dois olhos
       scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false;
@@ -1798,6 +1809,8 @@ document.getElementById('go').onclick=async()=>{
       }
       quadMat.uniforms.t.value=usaFsr?rt2.texture:rt.texture;
       quadMat.uniforms.px.value.set(1/(usaFsr?W2:w),1/(usaFsr?H2:h));
+      }
+      quadMat.uniforms.warp.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(twQ.clone().invert().multiply(camQ)));
       renderer.setRenderTarget(null);
       renderer.state.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
       renderer.setViewport(0,0,fw/renderer.getPixelRatio(),fh/renderer.getPixelRatio());
@@ -1972,7 +1985,7 @@ function opcoesTela(){
     faixa('Resolution','res',A1,L1(0),'%');chave('Auto Resolution','autores',B1,L1(1));
     faixa('Render Distance','chunks',A1,L1(2));faixa('Fog','neblina',B1,L1(3),'%');
     faixa('Sharpness','nit',A1,L1(4),'%');chave('FSR 1','fsr',B1,L1(5));
-    chave('Show FPS','fps',A1,L1(6));
+    chave('Show FPS','fps',A1,L1(6));chave('Timewarp','tw',B1,L1(7));
   }else if(pag==='som'){
     barra('Master Volume: '+(window.volume?Math.round(window.volume*100)+'%':'OFF'),cx-155,oy+59,310,window.volume,f=>guarda('volume',Math.round(f*20)/20));
   }else{
