@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v90</div>
+<div id="versao">MineVR v91</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -377,15 +377,24 @@ function chunk(cx,cz){
       poe(x,y,z,v)}
     for(let y=h+1;y<=SL;y++)poe(x,y,z,y===SL&&b===3?B('ice',agua):agua);
   }
-  // lagos de lava raros na superfície
+  // lagos de lava raros na superfície: bolhas sorteadas + ruído na borda
+  const noLago=new Set();
   for(let a=cx-1;a<=cx+1;a++)for(let c=cz-1;c<=cz+1;c++){if(!lava||acaso(a*31+5,c*17-3)>.09)continue;
     const X=a*CH+8,Z=c*CH+8,h=altura(X,Z);if(h<=SL+1||Math.hypot(X,Z)<30)continue;
-    for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++){const q=i*i+j*j;const R=4+acaso(a*7,c*13)*12;if(q>R)continue;
-      for(let y=h+1;y<=h+6;y++)poe(X+i,y,Z+j,0);
-      poe(X+i,h,Z+j,q>R*.55?3:lava);poe(X+i,h-1,Z+j,q>R*.55?3:lava);poe(X+i,h-2,Z+j,3)}}
+    const bolhas=[];for(let n=0,qt=2+(acaso(a*13+1,c*7)*4|0);n<qt;n++)
+      bolhas.push([(acaso(a*91+n*17,c*53-n)-.5)*8,(acaso(a*47-n*29,c*11+n*5)-.5)*8,2+acaso(a*3+n*41,c*23-n*13)*2.5]);
+    for(let i=-10;i<=10;i++)for(let j=-10;j<=10;j++){const x=X+i,z=Z+j;
+      let f=-1;for(const [bi,bj,r] of bolhas)f=Math.max(f,1-Math.hypot(i-bi,j-bj)/r);
+      f+=(suave(x/2.3+a*9,z/2.3-c*9)-.5)*.7;
+      if(f<=-.45)continue;noLago.add(x+','+z);
+      if(f>.08){for(let y=h+1;y<=h+6;y++)poe(x,y,z,0);
+        poe(x,h,z,lava);if(f>.5)poe(x,h-1,z,lava);else poe(x,h-1,z,3);poe(x,h-2,z,3);continue}
+      // margem: segura a lava onde o terreno é baixo e põe pedra só em alguns pontos
+      const t=altura(x,z);for(let y=Math.min(t+1,h);y<=h;y++)poe(x,y,z,3);
+      if(f>-.2||suave(x/1.7,z/1.7)>.62){poe(x,h,z,3);for(let y=h+1;y<=h+3;y++)poe(x,y,z,0)}}}
   const folha=(X,y,Z,v)=>{if(X>=x0&&X<x0+CH&&Z>=z0&&Z<z0+CH&&y<Y0+ALT&&!d[ind(X,y,Z)])d[ind(X,y,Z)]=v};
   for(let x=x0-3;x<x0+CH+3;x++)for(let z=z0-3;z<z0+CH+3;z++){
-    const sorte=acaso(x+999,z-999);if(sorte>.06||Math.hypot(x,z)<6)continue;
+    const sorte=acaso(x+999,z-999);if(sorte>.06||Math.hypot(x,z)<6||noLago.has(x+','+z))continue;
     const b=bioma(x,z), h=altura(x,z);if(h<=SL||h>=20||(h>SL+2&&suave(x/40+200,z/40+200)>.62))continue;
     if(sorte>[.004,.045,.008,.004,.035,.06,.003][b])continue;
     const al=acaso(x-77,z+33);
@@ -439,11 +448,36 @@ function malhar(cx,cz){
   let m=malhas.get(k);
   if(m){m.geometry.dispose();m.geometry=g}else{m=new THREE.Mesh(g,[worldMat,matX]);m.userData={cx,cz};malhas.set(k,m);scene.add(m)}
 }
+// água escorrendo: desce sempre e anda até 7 blocos para os lados
+const filaAgua=new Set(), nivel=new Map(), LADOS=[[1,0],[-1,0],[0,1],[0,-1]];
+let tFluxo=0;
+const molhar=(x,y,z)=>filaAgua.add(x+','+y+','+z);
+const vizinhos=(x,y,z)=>{molhar(x,y-1,z);for(const [a,b] of LADOS)molhar(x+a,y,z+b)};
+function fluir(dt){
+  if((tFluxo-=dt)>0||!filaAgua.size)return;tFluxo=.25;
+  if(nomeId.water==null){filaAgua.clear();return}
+  const novas=[];
+  for(const k of filaAgua){const [x,y,z]=k.split(',').map(Number);
+    if(y<=Y0||y>=Y0+ALT||get(x,y,z))continue;
+    let n=agua(x,y+1,z)?1:8;
+    for(const [a,b] of LADOS){const X=x+a,Z=z+b;if(!agua(X,y,Z))continue;
+      const q=nivel.get(X+','+y+','+Z)||0;if(q<7&&(!q||solido(X,y-1,Z)))n=Math.min(n,q+1)}
+    if(n<8)novas.push([x,y,z,n,k])}
+  filaAgua.clear();
+  const sujos=new Set();
+  for(const [x,y,z,n,k] of novas){
+    const cx=Math.floor(x/CH),cz=Math.floor(z/CH),c=chaveC(cx,cz),v=nomeId.water+1;
+    if(!editos.has(c))editos.set(c,new Map());editos.get(c).set(ind(x,y,z),v);chunk(cx,cz)[ind(x,y,z)]=v;
+    nivel.set(k,n);vizinhos(x,y,z);
+    for(const a of [-1,1])for(const b of [-1,1])sujos.add(Math.floor((x+a)/CH)+','+Math.floor((z+b)/CH))}
+  for(const q of sujos){const [cx,cz]=q.split(',').map(Number);if(malhas.has(chaveC(cx,cz)))malhar(cx,cz)}
+  if(novas.length){clearTimeout(gravar);gravar=setTimeout(salvar,500)}}
 function mudar(x,y,z,v){
   if(y<=Y0||y>=Y0+ALT)return;
   const k=chaveC(Math.floor(x/CH),Math.floor(z/CH));
   if(!editos.has(k))editos.set(k,new Map());
   editos.get(k).set(ind(x,y,z),v);chunk(Math.floor(x/CH),Math.floor(z/CH))[ind(x,y,z)]=v;
+  nivel.delete(x+','+y+','+z);if(!v)molhar(x,y,z);else if(v-1===nomeId.water)vizinhos(x,y,z);
   const perto=new Set();
   for(const a of [-1,1])for(const b of [-1,1])perto.add(Math.floor((x+a)/CH)+','+Math.floor((z+b)/CH));
   for(const p of perto){const [cx,cz]=p.split(',').map(Number);if(malhas.has(chaveC(cx,cz)))malhar(cx,cz)}
@@ -451,7 +485,7 @@ function mudar(x,y,z,v){
 }
 function sufixo(){return '@2'+(mundo.t?'#'+mundo.t+(mundo.t===4?mundo.b:''):'')}
 function salvar(){try{localStorage.setItem('edit:'+nomeSeed+(dim||'')+sufixo(),JSON.stringify([...editos].map(([k,m])=>[k,[...m]])))}catch(e){}}
-function add(p,m){const x=Math.floor(p.x/S),y=Math.floor(p.y/S),z=Math.floor(p.z/S);if(!get(x,y,z))mudar(x,y,z,m+1)}
+function add(p,m){const x=Math.floor(p.x/S),y=Math.floor(p.y/S),z=Math.floor(p.z/S);const v=get(x,y,z);if(!v||liquido(v))mudar(x,y,z,m+1)}
 const remove=b=>mudar(...b,0);
 function raio(o,d,far){
   const c=[],st=[],tm=[],td=[];
@@ -460,7 +494,7 @@ function raio(o,d,far){
     const k=tm[0]<tm[1]?(tm[0]<tm[2]?0:2):(tm[1]<tm[2]?1:2), t=tm[k];
     if(!(t<=far))return null;
     c[k]+=st[k];tm[k]+=td[k];
-    if(get(...c))return {bloco:[...c],point:d.clone().multiplyScalar(t).add(o),face:{normal:new THREE.Vector3().setComponent(k,-st[k])}};
+    const v=get(...c);if(v&&!liquido(v))return {bloco:[...c],point:d.clone().multiplyScalar(t).add(o),face:{normal:new THREE.Vector3().setComponent(k,-st[k])}};
   }
 }
 function gerar(texto){
@@ -468,7 +502,7 @@ function gerar(texto){
   if(gravar){clearTimeout(gravar);salvar();gravar=0}
   nomeSeed=texto;semente=[...texto].reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619),-2128831035);
   for(const m of malhas.values()){scene.remove(m);m.geometry.dispose()}
-  malhas.clear();dados.clear();editos.clear();
+  malhas.clear();dados.clear();editos.clear();filaAgua.clear();nivel.clear();
   try{for(const [k,m] of JSON.parse(localStorage.getItem('edit:'+texto+(dim||'')+sufixo()))||[])editos.set(k,new Map(m))}catch(e){}
   for(let x=-2;x<2;x++)for(let z=-2;z<2;z++)malhar(x,z);
   document.getElementById('seed').value=texto;
@@ -705,7 +739,7 @@ function minerar(dt){minerando-=dt;
 // dia e noite (10 min o ciclo) e dimensões
 let hora=60,noPortal=0,saiu=true;
 const DIA=600, eNoite=()=>hora%DIA>DIA/2;
-function ambiente(dt,m){hora+=dt;
+function ambiente(dt,m){hora+=dt;fluir(dt);
   const luz=dim?(dim===1?.8:.65):Math.max(.3,Math.min(1,.65+Math.sin(hora/DIA*6.283)*2));
   worldMat.color.setScalar(luz);scene.background.setHex(dim===1?0x3a0b0b:dim===2?0x0b0614:0x9fd8e8);if(!dim)scene.background.multiplyScalar((luz-.25)/.75);scene.fog?.color.copy(scene.background);sun.visible=!dim&&!eNoite();
   const x=Math.floor(m[12]/S),z=Math.floor(m[14]/S);let y=Math.floor(m[13]/S),p=0;for(let i=0;i<4&&!p;i++,y--){const v=get(x,y,z);if(v===18||v===19)p=v}
@@ -732,8 +766,8 @@ function lascas(p,v,n=14){for(let i=0;i<n;i++){const o=meshBloco(v);o.position.c
   parts.push({o,t:.4+Math.random()*.4,v:V().set((Math.random()-.5)*1.5,Math.random()*2,(Math.random()-.5)*1.5)})}}
 function explodir(p){const c=[p.x,p.y+.5,p.z].map(n=>Math.floor(n/S)),R=2,ch=new Set();som(350,.9,true,.6,p);
   for(let x=-R;x<=R;x++)for(let y=-R;y<=R;y++)for(let z=-R;z<=R;z++){if(x*x+y*y+z*z>R*R+1)continue;const a=c[0]+x,b=c[1]+y,d=c[2]+z,v=get(a,b,d)-1;
-    if(v<0||DUREZA[v]?.[0]===Infinity||(v<N&&v>=17)||b<=Y0||b>=Y0+ALT)continue;const cx=Math.floor(a/CH),cz=Math.floor(d/CH),k=chaveC(cx,cz);
-    if(!editos.has(k))editos.set(k,new Map());editos.get(k).set(ind(a,b,d),0);chunk(cx,cz)[ind(a,b,d)]=0;
+    if(v<0||liquido(v+1)||DUREZA[v]?.[0]===Infinity||(v<N&&v>=17)||b<=Y0||b>=Y0+ALT)continue;const cx=Math.floor(a/CH),cz=Math.floor(d/CH),k=chaveC(cx,cz);
+    if(!editos.has(k))editos.set(k,new Map());editos.get(k).set(ind(a,b,d),0);chunk(cx,cz)[ind(a,b,d)]=0;molhar(a,b,d);
     for(const i of [-1,1])for(const j of [-1,1])ch.add(Math.floor((a+i)/CH)+','+Math.floor((d+j)/CH));if(Math.random()<.3)lascas(at(a,b,d),v,2)}
   for(const q of ch){const [cx,cz]=q.split(',').map(Number);if(malhas.has(chaveC(cx,cz)))malhar(cx,cz)}
   clearTimeout(gravar);gravar=setTimeout(salvar,500)}
@@ -1545,7 +1579,7 @@ function act(g){
   if(g===2&&usar())return;
   if(!target||(g===2&&!(typeof slots[sel]==='number'&&slots[sel]!==ESP)))return;
   if(g===1){minerando=.9;return}
-  else{const id=slots[sel], p=cursor.position.clone().addScaledVector(target.face.normal,S), livre=!get(Math.floor(p.x/S),Math.floor(p.y/S),Math.floor(p.z/S));
+  else{const id=slots[sel], p=cursor.position.clone().addScaledVector(target.face.normal,S), la=get(Math.floor(p.x/S),Math.floor(p.y/S),Math.floor(p.z/S)), livre=!la||liquido(la);
     add(p,id);if(livre&&sobrevive()){qtd.set(id,qtd.get(id)-1);if(qtd.get(id)<1){qtd.delete(id);slots[sel]=null}refresh()}}
   target=null;cursor.visible=false;
 }
