@@ -83,7 +83,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v111</div>
+<div id="versao">MineVR v112</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1464,8 +1464,20 @@ function receber({res,P,q,time,ms}){
 async function criarRastreador(opcoes,session){
   ocupado=false;soltar();ant=ultimo=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
   const cpu={...opcoes,baseOptions:{...opcoes.baseOptions,delegate:'CPU'}};
-  let falhou='';
-  for(const o of document.getElementById('cpu').checked?[cpu]:[opcoes,cpu]){
+  let falhou='', ultimaLida=0, enviado=0;
+  // duas IAs ao mesmo tempo, cada uma num Worker, pegando quadros alternados: GPU + processador (ou 2x processador)
+  const equipe=[];
+  const tira=t=>{if(equipe.length<2)return false;equipe.splice(equipe.indexOf(t),1);t.worker.terminate();modo=equipe.map(t=>t.nome).join('+');return true};
+  const enviar=(P,q,time)=>{
+    const agora=performance.now(), outra=equipe.find(t=>!t.livre);
+    const t=equipe.filter(t=>t.livre).sort((a,b)=>a.ms-b.ms)[0];
+    // não repete quadro e não larga as duas juntas (senão chegam juntas e não adianta nada)
+    if(!t||time<=enviado||(outra&&agora-outra.desde<outra.ms*.4)){ocupado=false;return}
+    const buf=t.sobra||new ArrayBuffer(W*H*4);t.sobra=null;new Uint8ClampedArray(buf).set(pixels);
+    t.livre=false;t.desde=agora;enviado=time;est.pedido=agora;ocupado=equipe.every(t=>!t.livre);
+    t.worker.postMessage({buf,w:W,h:H,P,q,time},[buf]);
+  };
+  for(const o of document.getElementById('cpu').checked?[cpu,cpu]:[opcoes,cpu]){
     let worker;
     try{
       worker=new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER],{type:'text/javascript'})));
@@ -1475,21 +1487,24 @@ async function criarRastreador(opcoes,session){
         worker.onerror=e=>{clearTimeout(limite);falha(new Error(e.message))};
         worker.postMessage({lib:LIB,opcoes:o});
       });
-      let sobra=null; // o buffer vai e volta do Worker, sem alocar 300 KB a cada leitura
-      const enviar=(P,q,time)=>{const b=sobra||new ArrayBuffer(W*H*4);sobra=null;new Uint8ClampedArray(b).set(pixels);worker.postMessage({buf:b,w:W,h:H,P,q,time},[b])};
+      const t={worker,livre:true,desde:0,ms:100,sobra:null,nome:o.baseOptions.delegate,tot:0,velhas:0};
       worker.onmessage=({data})=>{
-        ocupado=false;if(data.buf&&data.buf.byteLength===W*H*4)sobra=data.buf;
-        if(data.erro){erro||=data.erro;return}
-        try{receber(data)}catch(e){erro||=e.stack||String(e)}
-        // já chegou quadro mais novo: lê agora, sem esperar o próximo
-        if(ultimo&&ultimo.t>data.time){ocupado=true;est.pedido=performance.now();enviar(ultimo.P,ultimo.q.toArray(),ultimo.t)}
+        t.livre=true;ocupado=false;if(data.buf&&data.buf.byteLength===W*H*4)t.sobra=data.buf;
+        if(data.erro){if(!tira(t))erro||=data.erro;return}
+        t.ms+=(data.ms-t.ms)*.2;
+        // resposta mais velha que uma já usada é jogada fora (a mão não volta no tempo)
+        const nova=data.time>ultimaLida;
+        if(nova){ultimaLida=data.time;try{receber(data)}catch(e){erro||=e.stack||String(e)}}
+        // se metade ou mais do que essa IA entrega já chega velho, ela só atrapalha a outra: desliga
+        t.velhas+=!nova;if(++t.tot>=20){if(t.velhas>=10)tira(t);t.tot=t.velhas=0}
+        if(ultimo)enviar(ultimo.P,ultimo.q.toArray(),ultimo.t);
       };
-      worker.onerror=e=>{ocupado=false;erro||=e.message};
+      worker.onerror=e=>{t.livre=true;ocupado=false;erro||=e.message};
       session.addEventListener('end',()=>worker.terminate());
-      modo=o.baseOptions.delegate;
-      return enviar;
+      equipe.push(t);
     }catch(e){worker?.terminate();falhou=e.message}
   }
+  if(equipe.length){modo=equipe.map(t=>t.nome).join('+');return enviar}
   modo='no Worker ('+falhou+')';
   hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),opcoes);
   return (P,q,time)=>{const t0=performance.now(), res=hands.detectForVideo(new ImageData(pixels,W,H),time);ocupado=false;receber({res,P,q,time,ms:performance.now()-t0})};
