@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v109</div>
+<div id="versao">MineVR v110</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1545,8 +1545,8 @@ function quadro(m,rastrear){
 function aplica(h,m){
   const {p,w,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
   h.prof+=(h.alvo-h.prof)*(nova?1:.5);
-  // até 30 cm a distância é a real; depois disso a mão do jogo afasta bem menos (60 cm vira uns 40)
-  const dist=h.prof<.3?h.prof:.3+(h.prof-.3)*.35;
+  // até 30 cm a distância é a real; depois disso a mão do jogo afasta um pouco menos (60 cm vira uns 50)
+  const dist=h.prof<.3?h.prof:.3+(h.prof-.3)*.65;
   const pt=p.map(([u,v,lz])=>{const z=dist*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z)});
   // orientação: vem do modelo 3D da mão (o z da imagem achata a mão apontada pra frente e ela entorta pra dentro)
   const raio=new THREE.Quaternion().setFromUnitVectors(V().set(0,0,-1),pt[0].clone().normalize());
