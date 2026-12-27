@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v89</div>
+<div id="versao">MineVR v90</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -219,9 +219,9 @@ async function carregar(zip){
     dados.clear();for(const m of [...malhas.values()])malhar(m.userData.cx,m.userData.cz);
     const esp=caminhos.find(c=>/(^|\/)textures\/items?\/iron_sword\.png$/.test(c));
     if(esp){const img=await zip.png(esp), c=itemCv.getContext('2d');c.imageSmoothingEnabled=false;c.clearRect(0,0,16,16);c.drawImage(img,0,0,img.width,img.width,0,0,16,16);itemTex.needsUpdate=true;montarEspada()}
-    for(const {nome,c:cv2,t} of Object.values(peles)){
+    for(const pl of Object.values(peles)){const {nome,c:cv2,t}=pl;
       const achado=caminhos.find(c=>new RegExp('(^|/)textures/entity/'+nome+'\\.png$').test(c));if(!achado)continue;
-      const img=await zip.png(achado);cv2.width=img.width;cv2.height=img.height;cv2.getContext('2d').drawImage(img,0,0);t.dispose();t.needsUpdate=true}
+      const img=await zip.png(achado);cv2.width=img.width;cv2.height=img.height;pl.alt=64*img.height/img.width;cv2.getContext('2d').drawImage(img,0,0);t.dispose();t.needsUpdate=true}
     for(const nome of ['container','full','half']){
       const achado=caminhos.find(c=>new RegExp('(^|/)textures/gui/sprites/hud/heart/'+nome+'\\.png$').test(c));
       if(achado)coracoes[nome]=await zip.png(achado)}
@@ -510,6 +510,14 @@ function piso(px,pz,alto){
 let shaking=0,pfx=0,pfz=-1;let avgY=null,up=false,steps=[],prevT=0;
 const ceu=new THREE.Group();scene.add(ceu);
 for(const o of scene.children.filter(o=>o.isMesh&&o.geometry.type==='BoxGeometry')){o.position.multiplyScalar(3);o.scale.setScalar(3);o.material.fog=false;ceu.add(o)}
+const agua=(x,y,z)=>get(x,y,z)-1===nomeId.water;
+let nadando=false,mergulho=0,braçada=-1e9;
+// mão subindo e descendo (em relação à cabeça) conta como braçada
+function remar(m,time){for(const h of [L,R]){
+  if(!h.arm.visible){h.nado=null;continue}
+  const y=h.arm.position.y-m[13], n=h.nado||(h.nado={ext:y,dir:0});
+  if(n.dir>0?y>n.ext:n.dir<0?y<n.ext:false)n.ext=y;
+  else if(Math.abs(y-n.ext)>.07){n.dir=Math.sign(y-n.ext);n.ext=y;braçada=time}}}
 function move(m,time,tall){
   const dt=Math.min((time-prevT)/1000,.1);prevT=time;
   const y=m[13];avgY=avgY===null?y:avgY+(y-avgY)*Math.min(1,dt*2.5);
@@ -519,13 +527,26 @@ function move(m,time,tall){
   let fx=-m[8],fz=-m[10];const n=Math.hypot(fx,fz)||1;fx/=n;fz/=n;
   if(Math.abs(fx*pfz-fz*pfx)/(dt||1)>.8||steps.length>=2)shaking=time;pfx=fx;pfz=fz;
   const ax=off.x, az=off.z;
-  if(!inv.visible&&steps.length>=2&&time-steps[steps.length-1]<900){off.x+=fx*2*dt;off.z+=fz*2*dt}
+  const andando=!inv.visible&&steps.length>=2&&time-steps[steps.length-1]<900, ritmo=nadando?1.2:2;
+  if(andando){off.x+=fx*ritmo*dt;off.z+=fz*ritmo*dt}
   const roll=tall?-m[5]:m[1]; // negativo: inclinado para a direita
-  if(!inv.visible&&Math.abs(roll)>.25){const k=-Math.sign(roll)*1.5*dt;off.x+=-fz*k;off.z+=fx*k}
+  if(!inv.visible&&Math.abs(roll)>.25){const k=-Math.sign(roll)*(nadando?.9:1.5)*dt;off.x+=-fz*k;off.z+=fx*k}
   const alto=m[13]>S*.95;let chao=piso(m[12]+off.x,m[14]+off.z,alto);
+  if(chao===null&&nadando){pe++;chao=piso(m[12]+off.x,m[14]+off.z,alto);if(chao===null)pe--} // sair pela margem
   if(chao===null){if(ultX===null){off.x=ax;off.z=az}else{off.x=ultX-m[12];off.z=ultZ-m[14]}chao=pe}
   else{ultX=m[12]+off.x;ultZ=m[14]+off.z}
-  pe=chao;off.y+=(pe*S-off.y)*Math.min(1,(dt||0)*10);carregarChunks(m[12]+off.x,m[14]+off.z);ceu.position.set(m[12]+off.x,0,m[14]+off.z);m[13]+=off.y;
+  pe=chao;let altura=pe*S;
+  {const bx=Math.floor((m[12]+off.x)/S), bz=Math.floor((m[14]+off.z)/S);let fundo=chao;while(fundo>Y0&&!solido(bx,fundo-1,bz))fundo--;
+    let sup=fundo;while(agua(bx,sup,bz))sup++;
+    nadando=sup-fundo>=2&&chao<sup;
+    if(nadando){
+      remar(m,time);
+      const boia=sup*S+.2-m[13], andou=andando||Math.abs(roll)>.25; // olhos um pouco acima da água
+      mergulho+=(andou||time-braçada<1500?-.6:.12)*(dt||0);
+      mergulho=Math.max(0,Math.min(mergulho,boia-fundo*S));
+      altura=Math.max(fundo*S,boia-mergulho);pe=sup-1;
+    }else mergulho=0}
+  off.y+=(altura-off.y)*Math.min(1,(dt||0)*(nadando?4:10));carregarChunks(m[12]+off.x,m[14]+off.z);ceu.position.set(m[12]+off.x,0,m[14]+off.z);m[13]+=off.y;
   m[12]+=off.x;m[14]+=off.z;andarCorpo(m,dt,tall);vivos(m,dt);
 }
 const cursor=new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0xffffff}));
@@ -757,6 +778,7 @@ function criarMob(px,pz){
   const lista=dim===2?TIPOS.filter(t=>t.pele==='enderman'):dim===1?TIPOS.filter(t=>t.pele==='esqueleto'||t.pele==='husk'):TIPOS.filter(t=>dim===0&&!!t.dano===eNoite()), t=lista[Math.random()*lista.length|0];if(!t)return;
   const ang=Math.random()*6.28, dist=7+Math.random()*9, x=px+Math.cos(ang)*dist, z=pz+Math.sin(ang)*dist;
   const bx=Math.floor(x/S), bz=Math.floor(z/S);let y=Y0+ALT;while(y>Y0&&!get(bx,y-1,bz))y--;
+  if(agua(bx,y-1,bz))return;
   const g=new THREE.Group(), pes=[], bracos=[], mats=[];
   const pele=nome=>{const m=peles[nome].mat.clone();m.userData.alt=peles[nome].alt;mats.push(m);return m};
   const mat=pele(t.skin||t.pele);
@@ -769,6 +791,7 @@ function criarMob(px,pz){
   }else if(t.pele==='vaca'){
     deitado(mat,12,18,10,18,4,17);caixa(g,mat,8,8,6,0,0,0,20,-12);
     for(const a of [-4.5,4.5])caixa(g,mat,1,3,1,22,0,a,24,-12);
+    if(mat.userData.alt===64){caixa(g,mat,6,3,1,1,33,0,17.5,-15.5);caixa(g,mat,4,6,1,52,0,0,11.5,5).rotation.x=-Math.PI/2}
     quatro(mat,4,12,4,0,16,4,12,-6,7);
   }else if(t.pele==='ovelha'){
     const la=pele('la');
@@ -865,9 +888,14 @@ function vivos(m,dt){
     if(!dim&&!eNoite()&&(b.t.pele==='zumbi'||b.t.pele==='esqueleto')){b.fogo+=dt;for(const q of b.mats)q.color.setHex(Math.sin(b.fogo*20)>0?0xff8c1a:0xffd040);if(b.fogo>6){tirar(i);continue}}
     const v=atira?(d>6?b.t.vel:d<3.5?-b.t.vel*.8:0):(caca&&d<.7)?0:b.t.vel, lado=atira&&d<=6?Math.sin(hora*.9+b.y+i*2)*.5:0, mx_=(Math.cos(b.rumo)*v-Math.sin(b.rumo)*lado+b.vx)*dt, mz=(Math.sin(b.rumo)*v+Math.cos(b.rumo)*lado+b.vz)*dt, decai=Math.exp(-6*dt);b.vx*=decai;b.vz*=decai;
     const bx=Math.floor((p.x+mx_)/S), bz=Math.floor((p.z+mz)/S);
+    b.agua=agua(Math.floor(p.x/S),b.y-1,Math.floor(p.z/S));
     let y=b.y;if(get(bx,y,bz))y++;
-    if(!get(bx,y,bz)){while(y>Y0&&!get(bx,y-1,bz))y--;b.y=y;p.x+=mx_;p.z+=mz}else b.troca=0;
-    p.y+=(b.y*S-p.y)*Math.min(1,dt*12);
+    let livre=!get(bx,y,bz);
+    if(livre){while(y>Y0&&!get(bx,y-1,bz))y--;
+      if(!b.agua&&!b.t.dano&&agua(bx,y-1,bz)&&Math.hypot(b.vx,b.vz)<.5)livre=false} // animal não entra na água sozinho
+    if(livre){b.y=y;p.x+=mx_;p.z+=mz}else b.troca=0;
+    const boiando=b.agua?Math.min(.7,b.t.alto*.6)-Math.sin(hora*3+i)*.03:0; // afundado, só a cabeça e as costas de fora
+    p.y+=(b.y*S-boiando-p.y)*Math.min(1,dt*(b.agua?5:12));
     b.g.rotation.y=Math.atan2(-Math.cos(b.rumo),-Math.sin(b.rumo));
     b.fase+=(Math.abs(v)+Math.abs(lado))*dt*9;
     b.pes.forEach((o,n)=>{if(b.t.pele==='aranha')o.rotation.y=o.userData.base+Math.sin(b.fase+n*1.7)*.25;
