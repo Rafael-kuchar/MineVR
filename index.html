@@ -1268,7 +1268,8 @@ function animate(){
     const fz=h.now[1].clone().sub(h.now[0]).normalize();
     const fx=h.now[2].clone().sub(h.now[3]);fx.addScaledVector(fz,-fx.dot(fz)).normalize();
     (h.reta||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
-    h.arm.quaternion.setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz));
+    // o giro desliza até a última leitura, em vez de pular (a IA lê poucas vezes por segundo)
+    h.arm.quaternion.slerp((h.giro||=new THREE.Quaternion()).setFromRotationMatrix(mx.makeBasis(fx,fz.clone().cross(fx),fz)),1-Math.exp(-dt/50));
     h.punch*=.8;h.arm.translateZ(h.punch*.06);
   }
   if(L.arm.visible&&R.arm.visible){
