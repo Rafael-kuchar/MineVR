@@ -72,7 +72,7 @@ if(gl){
 <p>Right hand: punch with a closed fist to break, with an open hand to place; holding the sword, swing to attack. Pinch to use or equip. Left hand: close it to open the inventory. Pinch an item to pick it up and pinch again to drop it.</p>
 <p><label>Max 3D resolution (lowers itself if FPS drops): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label><br><label><input id="autores" type="checkbox" checked> Auto resolution</label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (sharper, lower FPS)</label></p>
-<p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
+<p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="lite" type="checkbox"> Lite hand model (test)</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
 <p><label>Sharpness: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
 <p><label>Load resource packs (.zip or .jar):<br><input id="pack" type="file" accept=".zip,.jar" multiple></label><br><span id="vpack"></span></p>
 <p><label>Seed: <input id="seed" type="text" placeholder="blank = random"></label> <button id="novo" type="button">Generate map</button></p>
@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v105</div>
+<div id="versao">MineVR v106</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1458,10 +1458,29 @@ function receber({res,P,q,time,ms}){
   if(res)processar(res,P,time,new THREE.Quaternion().fromArray(q));
 }
 // o rastreamento roda num Worker (GPU ou CPU) para não segurar o desenho; se o celular recusar, roda como antes
+// modelo lite: MediaPipe Hands antigo, roda fora do Worker (experimental)
+async function criarLite(session){
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+  const prazo=(p,ms)=>Promise.race([p,new Promise((_,f)=>setTimeout(()=>f(new Error('tempo esgotado')),ms))]);
+  if(!window.Hands)await prazo(new Promise((ok,f)=>{const t=document.createElement('script');t.src=base+'hands.js';t.crossOrigin='anonymous';t.onload=ok;t.onerror=()=>f(new Error('não baixou'));document.head.append(t)}),30000);
+  const maos=new window.Hands({locateFile:a=>base+a});
+  maos.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.3,minTrackingConfidence:.2,selfieMode:false});
+  let atual=null;
+  maos.onResults(r=>{if(!atual)return;const {P,q,time,t0}=atual,lm=r.multiHandLandmarks||[];
+    receber({res:{landmarks:lm,worldLandmarks:r.multiHandWorldLandmarks||[],handedness:(r.multiHandedness||[]).map(m=>[{categoryName:m.label,score:m.score}])},P,q,time,ms:performance.now()-t0})});
+  await prazo(maos.initialize(),30000);
+  const cv=document.createElement('canvas'),c=cv.getContext('2d');
+  session.addEventListener('end',()=>maos.close());
+  modo='LITE';
+  return (P,q,time)=>{if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+    c.putImageData(new ImageData(pixels,W,H),0,0);atual={P,q,time,t0:performance.now()};
+    maos.send({image:cv}).catch(e=>{erro||=e.message||String(e)}).finally(()=>ocupado=false)};
+}
 async function criarRastreador(opcoes,session){
   ocupado=false;soltar();ant=ultimo=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
   const cpu={...opcoes,baseOptions:{...opcoes.baseOptions,delegate:'CPU'}};
   let falhou='';
+  if(document.getElementById('lite').checked)try{return await criarLite(session)}catch(e){erro='lite falhou: '+e.message}
   for(const o of document.getElementById('cpu').checked?[cpu]:[opcoes,cpu]){
     let worker;
     try{
@@ -1976,8 +1995,8 @@ function opcoesTela(){
   }else if(pag==='som'){
     barra('Master Volume: '+(window.volume?Math.round(window.volume*100)+'%':'OFF'),cx-155,oy+59,310,window.volume,f=>guarda('volume',Math.round(f*20)/20));
   }else{
-    chave('CPU Hand Tracking','cpu',A1,L1(0));chave('ARCore','semar',B1,L1(1),true);
-    ['Right fist: break. Open hand: place.','Swing the sword to attack.','Close left hand: inventory.','Pinch to pick up and drop items.'].forEach((t,i)=>centro(t,cx,oy+100+i*14,'#a0a0a0'));
+    chave('CPU Hand Tracking','cpu',A1,L1(0));chave('ARCore','semar',B1,L1(1),true);chave('Lite Hands','lite',A1,L1(2));
+    ['Right fist: break. Open hand: place.','Swing the sword to attack.','Close left hand: inventory.','Pinch to pick up and drop items.'].forEach((t,i)=>centro(t,cx,oy+120+i*14,'#a0a0a0'));
   }
   botao('Done',cx-100,oy+209,200,()=>{if(pag==='opt'){pag=null;fechar()}else pag='opt'})}
 let volta='opt',rol=0,rolMax=0,yAntes=null,andou=0,mudou=false;
