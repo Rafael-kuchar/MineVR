@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v96</div>
+<div id="versao">MineVR v105</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1381,7 +1381,7 @@ const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 let prog,fbo,buf,vao,pbos,livres,timer=0;
 const fila=[];
 function initCopy(cam){
-  const k=320/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
+  const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
   prog=gl.createProgram();
@@ -1777,6 +1777,8 @@ document.getElementById('go').onclick=async()=>{
       estat(time);
       if(!rt||rt.width!==w||rt.height!==h){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
       rt.scissorTest=true;
+      // as matrizes do mundo são calculadas uma vez só para os dois olhos
+      scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false;
       for(const side of [0,1]){
         rt.viewport.set(side*w/2,0,w/2,h);rt.scissor.copy(rt.viewport);
         renderer.setRenderTarget(rt);
@@ -1786,6 +1788,7 @@ document.getElementById('go').onclick=async()=>{
         eye.rotateZ(inclinacao());eye.translateX(side?.032:-.032);
         renderer.render(scene,eye);
       }
+      scene.matrixWorldAutoUpdate=true;
       // FSR: amplia para a resolução cheia antes da lente
       const W2=tall?fh:fw, H2=tall?fw:fh, usaFsr=document.getElementById('fsr').checked&&w<W2;
       if(usaFsr){
