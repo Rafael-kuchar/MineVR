@@ -73,7 +73,7 @@ if(gl){
 <p><label>Max 3D resolution (lowers itself if FPS drops): <span id="vres"></span>%<br><input id="res" type="range" min="40" max="100" step="5" value="50"></label><br><label><input id="autores" type="checkbox" checked> Auto resolution</label></p>
 <p><label><input id="tw" type="checkbox"> Timewarp</label></p>
 <p><label><input id="fsr" type="checkbox"> FSR 1 (sharper, lower FPS)</label></p>
-<p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
+<p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="bench" type="checkbox"> A/B test: old vs new hand code (80 s)</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
 <p><label>Sharpness: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
 <p><label>Hand smoothing: <span id="vhsuav"></span>%<br><input id="hsuav" type="range" min="0" max="100" step="10" value="50"></label><br><label>Hand prediction: <span id="vhprev"></span>%<br><input id="hprev" type="range" min="0" max="100" step="10" value="40"></label></p>
 <p><label>Load resource packs (.zip or .jar):<br><input id="pack" type="file" accept=".zip,.jar" multiple></label><br><span id="vpack"></span></p>
@@ -1223,7 +1223,7 @@ const tela=document.createElement('canvas');tela.width=480;tela.height=150;
 const telaTex=new THREE.CanvasTexture(tela);telaTex.generateMipmaps=false;telaTex.minFilter=THREE.LinearFilter;
 const painel=new THREE.Mesh(new THREE.PlaneGeometry(.4,.125),new THREE.MeshBasicMaterial({map:telaTex,depthTest:false}));
 painel.renderOrder=10;painel.visible=false;scene.add(painel);
-const est={achou:0,pedido:0,q:0,n:0,ia:0,c:0,atraso:0,t:0,texto:''};
+const est={achou:0,pedido:0,q:0,n:0,ia:0,c:0,atraso:0,u:0,cam:0,t:0,texto:''};
 function estat(time){
   est.q++;
   const s=(time-est.t)/1000;
@@ -1231,8 +1231,8 @@ function estat(time){
     const n=est.n||1;
     est.texto=`${Math.round(est.q/s)} FPS · hands ${Math.round(est.c/s)}/s ${Math.round(est.atraso/(est.c||1))}ms · AI ${Math.round(est.n/s)}/s ${Math.round(est.ia/n)}ms · ${modo} · health ${vida}`;
     const c=tela.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,480,150);c.fillStyle='#fff';c.font='36px mc,monospace';
-    (erro?['ERROR',erro.slice(0,30),erro.slice(30,60)]:[`AI ${Math.round(est.n/s)}/s  ${Math.round(est.ia/(est.n||1))}ms`,`FPS ${Math.round(est.q/s)}  cam ${Math.round(est.c/s)}/s`,`${modo}  maos ${est.achou}`]).forEach((t,i)=>c.fillText(t,12,42+i*46,456));telaTex.needsUpdate=true;
-    Object.assign(est,{achou:0,q:0,n:0,ia:0,c:0,atraso:0,t:time});
+    (erro?['ERROR',erro.slice(0,30),erro.slice(30,60)]:[`maos ${Math.round(est.u/s)}/s  ${Math.round(est.ia/(est.n||1))}ms`,`FPS ${Math.round(est.q/s)}  cam ${Math.round(est.cam/s)}/s`,bench?bench.fim||`A/B ${bench.n+1}/8`:`${modo}  maos ${est.achou}`]).forEach((t,i)=>c.fillText(t,12,42+i*46,456));telaTex.needsUpdate=true;
+    Object.assign(est,{achou:0,q:0,n:0,ia:0,c:0,atraso:0,u:0,cam:0,t:time});
   }
   painel.visible=document.getElementById('fps').checked;
   painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
@@ -1384,8 +1384,16 @@ const quad=new THREE.Scene(); quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2,
 const flat=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 
 // Cópia da imagem da câmera para o detector de mãos
-let prog,fbo,buf,vao,pbos,livres,timer=0;
+let prog,fbo,buf,vao,pbos,livres,timer=0,OTM=1,bench=null;
 const fila=[];
+// A/B no aparelho: 8 blocos de 10 s alternando antigo e novo; os 2 s iniciais de cada bloco não contam
+function medir(time){
+  if(!document.getElementById('bench')?.checked){OTM=1;return}
+  bench??={t0:time,ant:time,d:[0,0],r:[0,0],n:0};
+  const dt=time-bench.ant, e=time-bench.t0;bench.ant=time;bench.n=e/1e4|0;bench.conta=bench.n<8&&e%1e4>2000;
+  if(bench.n<8){OTM=[0,1,1,0][bench.n%4];if(bench.conta)bench.d[OTM]+=dt;return}
+  OTM=1;bench.fim??=['old','new'].map((a,i)=>`${a} ${(1000*bench.r[i]/bench.d[i]).toFixed(1)}/s`).join(' ');
+}
 function initCopy(cam){
   const k=256/Math.max(cam.width,cam.height); W=Math.round(cam.width*k); H=Math.round(cam.height*k);
   pixels=new Uint8ClampedArray(W*H*4);
@@ -1460,12 +1468,13 @@ onmessage=async({data})=>{
 };`;
 let ocupado=false, modo='';
 function receber({res,P,q,time,ms}){
+  const z=marcas.get(time);if(res?.landmarks.length&&z!==contada){contada=z;est.u++;if(bench?.conta)bench.r[OTM]++}
   est.n++;est.ia+=ms;if(res)est.achou=Math.max(est.achou,res.landmarks.length);
   if(res)processar(res,P,time,new THREE.Quaternion().fromArray(q));
 }
 // o rastreamento roda num Worker (GPU ou CPU) para não segurar o desenho; se o celular recusar, roda como antes
 async function criarRastreador(opcoes,session){
-  ocupado=false;soltar();ant=ultimo=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
+  ocupado=false;bench=null;soltar();ant=ultimo=fresca=null;for(const h of [L,R]){h.det=h.caixa=null;h.trilha=[]}
   const cpu={...opcoes,baseOptions:{...opcoes.baseOptions,delegate:'CPU'}};
   let falhou='', ultimaLida=0, enviado=0;
   // duas IAs ao mesmo tempo, cada uma num Worker, pegando quadros alternados: GPU + processador (ou 2x processador)
@@ -1473,14 +1482,17 @@ async function criarRastreador(opcoes,session){
   const tira=t=>{if(equipe.length<2)return false;equipe.splice(equipe.indexOf(t),1);t.worker.terminate();modo=equipe.map(t=>t.nome).join('+');return true};
   const enviar=(P,q,time)=>{
     const agora=performance.now(), outra=equipe.find(t=>!t.livre);
-    const t=equipe.filter(t=>t.livre).sort((a,b)=>a.ms-b.ms)[0];
+    const t=equipe.filter((t,i)=>t.livre&&(OTM||i<2)).sort((a,b)=>a.ms-b.ms)[0];
     // não repete quadro e não larga as duas juntas (senão chegam juntas e não adianta nada)
     if(!t||time<=enviado||(outra&&agora-outra.desde<outra.ms*.4)){ocupado=false;return}
     const buf=t.sobra||new ArrayBuffer(W*H*4);t.sobra=null;new Uint8ClampedArray(buf).set(pixels);
     t.livre=false;t.desde=agora;enviado=time;est.pedido=agora;ocupado=equipe.every(t=>!t.livre);
     t.worker.postMessage({buf,w:W,h:H,P,q,time},[buf]);
   };
-  for(const o of document.getElementById('cpu').checked?[cpu,cpu]:[opcoes,cpu]){
+  const ias=document.getElementById('cpu').checked?[cpu,cpu]:[opcoes,cpu];
+  // terceira IA só em aparelho com 8 núcleos ou mais (cada uma gasta memória e esquenta)
+  if(navigator.hardwareConcurrency>=8)ias.push(cpu);
+  for(const o of ias){
     let worker;
     try{
       worker=new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER],{type:'text/javascript'})));
@@ -1500,7 +1512,7 @@ async function criarRastreador(opcoes,session){
         if(nova){ultimaLida=data.time;try{receber(data)}catch(e){erro||=e.stack||String(e)}}
         // se metade ou mais do que essa IA entrega já chega velho, ela só atrapalha a outra: desliga
         t.velhas+=!nova;if(++t.tot>=20){if(t.velhas>=10)tira(t);t.tot=t.velhas=0}
-        if(ultimo)enviar(ultimo.P,ultimo.q.toArray(),ultimo.t);
+        const u=OTM?fresca:ultimo;if(u)enviar(u.P,u.q.toArray(),u.t);
       };
       worker.onerror=e=>{t.livre=true;ocupado=false;erro||=e.message};
       session.addEventListener('end',()=>worker.terminate());
@@ -1513,8 +1525,10 @@ async function criarRastreador(opcoes,session){
   return (P,q,time)=>{const t0=performance.now(), res=hands.detectForVideo(new ImageData(pixels,W,H),time);ocupado=false;receber({res,P,q,time,ms:performance.now()-t0})};
 }
 // fluxo óptico: segue a palma na imagem da câmera em todo quadro, entre uma leitura da IA e outra
-let ant=null, ultimo=null;
-function reduz(src,w,h,p){const W2=w>>1,H2=h>>1,o=new Uint8Array(W2*H2),c=p>1?1:0;
+let ant=null, ultimo=null, fresca=null, marca=0, contada=0;
+const marcas=new Map();
+const RED=[[],[]];let vez=0;
+function reduz(src,w,h,p,v){const W2=w>>1,H2=h>>1,o=v&&v.d.length===W2*H2?v.d:new Uint8Array(W2*H2),c=p>1?1:0;
   for(let y=0;y<H2;y++)for(let x=0;x<W2;x++){const i=(y*2*w+x*2)*p+c;o[y*W2+x]=(src[i]+src[i+p]+src[i+w*p]+src[i+w*p+p])>>2}
   return {d:o,w:W2,h:H2}}
 const va=new Float32Array(144), vb=new Float32Array(144), amX=new Int32Array(12), amY=new Int32Array(12), colB=new Int32Array(12);
@@ -1536,11 +1550,14 @@ function custo(B,dx,dy,lim){ // diferença média, ignorando mudança de luz; de
   for(let k=0;k<144;){for(const fim=k+12;k<fim;k++)s+=Math.abs(va[k]-vb[k]-m);if(s>teto)return 1e9}
   return s/144;
 }
+const BUSCA=[];for(let y=-8;y<=8;y++)for(let x=-8;x<=8;x++)BUSCA.push([x,y,.2*(Math.abs(x)+Math.abs(y))]);
+BUSCA.sort((a,b)=>a[2]-b[2]);
 function fluxo(a,b,c){
   let best=1e9,bx=0,by=0;
   prepara(a[1],c.x/2,c.y/2,c.rx/2,c.ry/2);
-  for(let dy=-8;dy<=8;dy++)for(let dx=-8;dx<=8;dx++){
-    const p=.2*(Math.abs(dx)+Math.abs(dy)), k=custo(b[1],dx,dy,best-p)+p;
+  for(const [dx,dy,p] of BUSCA){
+    if(p>=best)break;
+    const k=custo(b[1],dx,dy,best-p)+p;
     if(k<best){best=k;bx=dx;by=dy}}
   if(Math.abs(bx)===8||Math.abs(by)===8)return null;
   prepara(a[0],c.x,c.y,c.rx,c.ry);
@@ -1552,16 +1569,20 @@ function fluxo(a,b,c){
   return {x:x+sub(f(x-1,y),f(x+1,y)), y:y+sub(f(x,y-1),f(x,y+1))};
 }
 function quadro(m,rastrear){
-  const a=reduz(pixels,W,H,4), cur=[a,reduz(a.d,a.w,a.h,1)];
+  const s=RED[vez^=1], a=s[0]=reduz(pixels,W,H,4,s[0]), cur=[a,s[1]=reduz(a.d,a.w,a.h,1,s[1])];
   for(const h of [L,R]){
     const c=h.caixa;
     if(c&&ant){const d=fluxo(ant,cur,c);if(d){c.x+=d.x;c.y+=d.y;h.acum.x+=d.x/a.w;h.acum.y+=d.y/a.h}}
     h.trilha.push([m.t,h.acum.x,h.acum.y]);if(h.trilha.length>90)h.trilha.shift();
     if(h.det&&h.arm.visible)aplica(h,m);
   }
+  // mesma imagem da câmera de novo não vai para a IA (não é leitura nova)
+  let z=0;for(let i=1;i<pixels.length;i+=388)z=(z*31+pixels[i])|0;
+  const novo=z!==marca;marca=z;if(novo){fresca=m;est.cam++}
+  marcas.set(m.t,z);if(marcas.size>200)marcas.delete(marcas.keys().next().value);
   ant=cur;ultimo=m;est.c++;est.atraso+=performance.now()-m.t;
   if(ocupado&&performance.now()-est.pedido>4000){ocupado=false;erro||='a IA parou de responder'}
-  if(!ocupado){ocupado=true;est.pedido=performance.now();rastrear(m.P,m.q.toArray(),m.t)}
+  if((novo||!OTM)&&!ocupado){ocupado=true;est.pedido=performance.now();rastrear(m.P,m.q.toArray(),m.t)}
 }
 function aplica(h,m){
   const {p,w,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
@@ -1732,7 +1753,7 @@ async function sessaoSimples(){
   renderer.outputColorSpace=THREE.LinearSRGBColorSpace;renderer.setSize(innerWidth,innerHeight);
   tocar.style.cssText='position:fixed;left:0;top:0;z-index:1;touch-action:none';document.body.append(tocar);
   const video=document.createElement('video');video.muted=true;video.playsInline=true;
-  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});await video.play()}
+  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640},frameRate:{ideal:60}}});await video.play()}
   catch(e){avisar('No camera: hands will not work ('+e.message+')')}
   const q=new THREE.Quaternion(),base=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),z=new THREE.Vector3(0,0,1),eu=new THREE.Euler(),M=new THREE.Matrix4(),rad=Math.PI/180;
   addEventListener('deviceorientation',e=>{if(e.alpha===null)return;eu.set(e.beta*rad,e.alpha*rad,-e.gamma*rad,'YXZ');
@@ -1769,7 +1790,7 @@ document.getElementById('go').onclick=async()=>{
     let space, noFloor=false, camOk=false, binding=null;
     try{space=await session.requestReferenceSpace('local-floor')}
     catch{noFloor=true;space=(await session.requestReferenceSpace('local')).getOffsetReferenceSpace(new XRRigidTransform({y:-1.4}))}
-    session.addEventListener('end',()=>{msg.textContent='Session ended. Hand camera: '+(camOk?'yes':'no')+'. Floor detected: '+(noFloor?'no':'yes')+'.'+' Tracking: '+modo+'. Last meter: '+est.texto+'.'+(erro?' ERROR: '+erro:'')});
+    session.addEventListener('end',()=>{msg.textContent=(bench?.fim?'A/B: '+bench.fim+' · ':'')+'Session ended. Hand camera: '+(camOk?'yes':'no')+'. Floor detected: '+(noFloor?'no':'yes')+'.'+' Tracking: '+modo+'. Last meter: '+est.texto+'.'+(erro?' ERROR: '+erro:'')});
     const rastrear=await criarRastreador({runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.08,minHandPresenceConfidence:.08,minTrackingConfidence:.1,
       baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}},session);
     
@@ -1795,7 +1816,7 @@ document.getElementById('go').onclick=async()=>{
           animate();
         }catch(e){erro||=e.stack||String(e);renderer.resetState()}
       } else aim(new THREE.Vector3(0,0,-1).applyMatrix4(head.matrix)); // sem câmera: mira pela cabeça
-      estat(time);
+      medir(time);estat(time);
       const recriou=!rt||rt.width!==w||rt.height!==h;
       if(recriou){rt?.dispose();rt=new THREE.WebGLRenderTarget(w,h);quadMat.uniforms.t.value=rt.texture}
       // timewarp: desenha o mundo um quadro sim, um não; no outro, gira a última imagem junto com a cabeça
