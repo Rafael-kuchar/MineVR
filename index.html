@@ -1217,9 +1217,9 @@ for(const [id,rotulo] of [['res','vres'],['nit','vnit']]){
 }
 const tA=V(), tB=V(), tQ=new THREE.Quaternion();
 // medidor dentro do óculos, atualizado 1x por segundo
-const tela=document.createElement('canvas');tela.width=640;tela.height=40;
+const tela=document.createElement('canvas');tela.width=480;tela.height=150;
 const telaTex=new THREE.CanvasTexture(tela);telaTex.generateMipmaps=false;telaTex.minFilter=THREE.LinearFilter;
-const painel=new THREE.Mesh(new THREE.PlaneGeometry(.64,.04),new THREE.MeshBasicMaterial({map:telaTex,depthTest:false}));
+const painel=new THREE.Mesh(new THREE.PlaneGeometry(.4,.125),new THREE.MeshBasicMaterial({map:telaTex,depthTest:false}));
 painel.renderOrder=10;painel.visible=false;scene.add(painel);
 const est={achou:0,pedido:0,q:0,n:0,ia:0,c:0,atraso:0,t:0,texto:''};
 function estat(time){
@@ -1228,12 +1228,13 @@ function estat(time){
   if(s>=1){
     const n=est.n||1;
     est.texto=`${Math.round(est.q/s)} FPS · hands ${Math.round(est.c/s)}/s ${Math.round(est.atraso/(est.c||1))}ms · AI ${Math.round(est.n/s)}/s ${Math.round(est.ia/n)}ms · ${modo} · health ${vida}`;
-    const c=tela.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,640,40);c.fillStyle='#fff';c.font='20px mc,monospace';c.fillText(erro?'ERROR: '+erro.slice(0,70):`hands found ${est.achou} · AI ${Math.round(est.n/s)}/s · ${modo} · camera ${Math.round(est.c/s)}/s · FPS ${Math.round(est.q/s)} · res ${Math.round(ESCALA*100)}%`,8,27,624);telaTex.needsUpdate=true;
+    const c=tela.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,480,150);c.fillStyle='#fff';c.font='36px mc,monospace';
+    (erro?['ERROR',erro.slice(0,30),erro.slice(30,60)]:[`AI ${Math.round(est.n/s)}/s  ${Math.round(est.ia/(est.n||1))}ms`,`FPS ${Math.round(est.q/s)}  cam ${Math.round(est.c/s)}/s`,`${modo}  maos ${est.achou}`]).forEach((t,i)=>c.fillText(t,12,42+i*46,456));telaTex.needsUpdate=true;
     Object.assign(est,{achou:0,q:0,n:0,ia:0,c:0,atraso:0,t:time});
   }
   painel.visible=document.getElementById('fps').checked;
   painel.quaternion.setFromRotationMatrix(head.matrix);if(deitado)painel.rotateZ(-Math.PI/2);
-  painel.position.set(0,-.22,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
+  painel.position.set(0,-.17,-.6).applyQuaternion(painel.quaternion).add(tA.setFromMatrixPosition(head.matrix));
 }
 const ritmo={ult:0,soma:0,n:0,desde:0,corte:0,bom:0};
 const auto=document.getElementById('autores');
@@ -1546,7 +1547,9 @@ function quadro(m,rastrear){
 function aplica(h,m){
   const {p,w,bx,by}=h.det, P=m.P, dx=h.acum.x-bx, dy=h.acum.y-by, s=(m.t-h.quando)/1000, nova=!(s<.3);
   h.prof+=(h.alvo-h.prof)*(nova?1:.5);
-  const pt=p.map(([u,v,lz])=>{const z=h.prof*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z)});
+  // até 30 cm a distância é a real; depois disso a mão do jogo afasta bem menos (60 cm vira uns 40)
+  const dist=h.prof<.3?h.prof:.3+(h.prof-.3)*.35;
+  const pt=p.map(([u,v,lz])=>{const z=dist*(1+lz*2/P[0]);return V().set(((u+dx)*2-1+P[8])*z/P[0],(1-(v+dy)*2+P[9])*z/P[5],-z)});
   // orientação: vem do modelo 3D da mão (o z da imagem achata a mão apontada pra frente e ela entorta pra dentro)
   const raio=new THREE.Quaternion().setFromUnitVectors(V().set(0,0,-1),pt[0].clone().normalize());
   for(let i=1;i<4;i++)pt[i].set(w[i].x-w[0].x,w[0].y-w[i].y,w[0].z-w[i].z).applyQuaternion(raio).add(pt[0]);
@@ -1555,7 +1558,9 @@ function aplica(h,m){
   for(const v of pt){v.x+=gx;v.y+=gy;v.applyQuaternion(m.q)}
   if(nova)h.vel.set(0,0,0);else if(s>0)h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5);
   const a=nova?1:alfa(s>0?s:.033,4+30*h.vel.length());
-  h.goal.forEach((g,i)=>g.lerp(pt[i],a));
+  // o giro tem suavização própria, bem mais rápida que a da posição (girar o pulso quase não move ele)
+  const ar=nova?1:alfa(s>0?s:.033,14), g0=h.goal[0].clone();h.goal[0].lerp(pt[0],a);
+  for(let i=1;i<4;i++)h.goal[i].sub(g0).lerp(pt[i].clone().sub(pt[0]),ar).add(h.goal[0]);
   h.ult.copy(pt[0]);h.quando=m.t;h.q.copy(m.q);
 }
 // centro da palma e tamanho dela na imagem
