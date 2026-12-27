@@ -82,7 +82,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v87</div>
+<div id="versao">MineVR v88</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -252,7 +252,7 @@ async function aplicarPacks(){
   await window.botoesPack?.(junto);
 }
 // packs que vêm com o jogo (.zip na mesma pasta do index.html); só a seleção é salva
-const EMBUTIDOS=[{nome:'Programmer Art Fix',arquivo:'ProgrammerArtFix-26_4.zip'}];
+const EMBUTIDOS=[{nome:'Programmer Art Fix',arquivos:['ProgrammerArtFix-26.4.zip','ProgrammerArtFix-26_4.zip']}];
 const salvarPacks=()=>guardado(RP.lista.map(({nome,blob,sel,embutido})=>embutido?{nome,sel,embutido}:{nome,blob,sel}),'lista').catch(()=>{});
 document.getElementById('pack').onchange=async e=>{
   const aviso=document.getElementById('vpack');
@@ -269,8 +269,9 @@ document.getElementById('pack').onchange=async e=>{
   arq??=await guardado().catch(()=>null);
   if(arq){RP.base=await lerPack('Default',arq).catch(()=>null);guardado(arq).catch(()=>{})}
   const salvos=await guardado(null,'lista').catch(()=>null)||[];
-  for(const {nome,arquivo} of EMBUTIDOS)try{
-    const r=await fetch(arquivo);if(!r.ok)continue;
+  for(const {nome,arquivos} of EMBUTIDOS)try{
+    let r;for(const arquivo of arquivos){r=await fetch(arquivo);if(r.ok)break}
+    if(!r.ok){console.warn(nome+': zip not found ('+arquivos.join(', ')+')');continue}
     const p=await lerPack(nome,await r.blob());p.embutido=true;p.sel=salvos.find(g=>g.nome===nome)?.sel||0;RP.lista.push(p);
   }catch(e){}
   for(const g of salvos)if(!g.embutido&&!RP.lista.some(p=>p.nome===g.nome))try{const p=await lerPack(g.nome,g.blob);p.sel=g.sel;RP.lista.push(p)}catch(e){}
