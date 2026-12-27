@@ -75,6 +75,7 @@ if(gl){
 <p><label><input id="fsr" type="checkbox"> FSR 1 (sharper, lower FPS)</label></p>
 <p><label><input id="cpu" type="checkbox"> Track hands on CPU</label><br><label><input id="fps" type="checkbox" checked> Show FPS and latency</label><br><label><input id="semar" type="checkbox"> Disable ARCore (unsupported phone)</label></p>
 <p><label>Sharpness: <span id="vnit"></span>%<br><input id="nit" type="range" min="0" max="100" step="5" value="0"></label></p>
+<p><label>Hand smoothing: <span id="vhsuav"></span>%<br><input id="hsuav" type="range" min="0" max="100" step="10" value="50"></label><br><label>Hand prediction: <span id="vhprev"></span>%<br><input id="hprev" type="range" min="0" max="100" step="10" value="40"></label></p>
 <p><label>Load resource packs (.zip or .jar):<br><input id="pack" type="file" accept=".zip,.jar" multiple></label><br><span id="vpack"></span></p>
 <p><label>Seed: <input id="seed" type="text" placeholder="blank = random"></label> <button id="novo" type="button">Generate map</button></p>
 <p><label>Distance (chunks): <span id="vchunks"></span><br><input id="chunks" type="range" min="2" max="10" value="3"></label><br><label>Fog: <span id="vneblina"></span>%<br><input id="neblina" type="range" min="0" max="100" step="5" value="50"></label></p>
@@ -83,7 +84,7 @@ if(gl){
 <button id="pronto" type="button" onclick="opcoes.hidden=true">Done</button>
 </div>
 <p id="msg">Hold the phone sideways, keep the camera uncovered and walk carefully.</p>
-<div id="versao">MineVR v112</div>
+<div id="versao">MineVR v113</div>
 </div>
 <script>
 {const ajustar=()=>{document.body.classList.toggle('opc',!opcoes.hidden);menu.style.transform=`scale(${Math.min(1,(innerHeight-12)/menu.offsetHeight,(innerWidth-12)/menu.offsetWidth)})`};
@@ -1211,7 +1212,7 @@ const GANHO=1.12; // motion boost: a mão do jogo anda 12% a mais que a real (1 
 const PESO=.6, NEUTRO=.4; // quanto o pulso inclina o raio, e a inclinação considerada "reta"
 let ESCALA=.65; // resolução do 3D, escolhida na tela inicial
 // controles da tela inicial (lembrados neste aparelho)
-for(const [id,rotulo] of [['res','vres'],['nit','vnit']]){
+for(const [id,rotulo] of [['res','vres'],['nit','vnit'],['hsuav','vhsuav'],['hprev','vhprev']]){
   const el=document.getElementById(id), ver=()=>document.getElementById(rotulo).textContent=el.value;
   try{el.value=localStorage.getItem('torrao-'+id)??el.value}catch{}
   ver();el.oninput=()=>{ver();try{localStorage.setItem('torrao-'+id,el.value)}catch{}};
@@ -1259,10 +1260,12 @@ function animate(){
     if(!h.arm.visible)continue;
     // cobre o pequeno atraso do último quadro da câmera (parada não adianta nada, para não tremer)
     const idade=t-h.quando, ganho=THREE.MathUtils.clamp((h.vel.length()-.08)/.25,0,1);
-    tA.copy(h.vel).multiplyScalar(idade<300?Math.min(idade+20,140)/1000*ganho*PREVER:0).clampLength(0,.08);
+    const prev=document.getElementById('hprev').value/100, suav=document.getElementById('hsuav').value/100;
+    tA.copy(h.vel).multiplyScalar(idade<300?Math.min(idade+20,140)/1000*ganho*PREVER*prev:0).clampLength(0,.08*prev);
     // mão sumida: volta a ficar parada em relação à cabeça
     tQ.identity();if(t-h.seen>800)tQ.copy(h.q).invert().premultiply(headQ);
-    const k=1-Math.exp(-dt/14);
+    // IA lenta = desliza mais; mão rápida = responde logo
+    const k=1-Math.exp(-dt/(14+suav*Math.min(h.passo,150)/(1+5*h.vel.length())));
     h.now.forEach((v,i)=>v.lerp(tB.copy(h.goal[i]).applyQuaternion(tQ).add(tA),k));
     h.arm.position.setFromMatrixPosition(head.matrix).add(h.now[0]);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
@@ -1439,8 +1442,8 @@ onmessage=async({data})=>{
       postMessage({pronto:true});
       try{um=await v.HandLandmarker.createFromOptions(f,{...data.opcoes,numHands:1})}catch(e){}
       return}
-    // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 1 s)
-    const sonda=!!um&&!duas&&data.time-ult>1000;if(sonda)ult=data.time;
+    // com uma mão só, não fica procurando a segunda em todo quadro (só a cada 2,5 s)
+    const sonda=!!um&&!duas&&data.time-ult>2500;if(sonda)ult=data.time;
     const ambos=!um||duas||sonda||data.time<ate, t0=performance.now();
     const r=(ambos?dois:um).detectForVideo(new ImageData(new Uint8ClampedArray(data.buf),data.w,data.h),data.time);
     // duas "mãos" no mesmo lugar contam como uma só (senão a IA fica no modo de duas, bem mais pesado)
@@ -1572,7 +1575,7 @@ function aplica(h,m){
   // desloca a mão inteira (sem esticar o formato) e só então gira para o mundo
   const gx=pt[0].x*(GANHO-1), gy=pt[0].y*(GANHO-1);
   for(const v of pt){v.x+=gx;v.y+=gy;v.applyQuaternion(m.q)}
-  if(nova)h.vel.set(0,0,0);else if(s>0)h.vel.lerp(pt[0].clone().sub(h.ult).divideScalar(s),.5);
+  if(nova)h.vel.set(0,0,0);else if(s>0){const v=pt[0].clone().sub(h.ult).divideScalar(s);h.vel.lerp(v,v.dot(h.vel)<h.vel.lengthSq()?.85:.5)}
   const a=nova?1:alfa(s>0?s:.033,4+30*h.vel.length());
   // o giro tem suavização própria, bem mais rápida que a da posição (girar o pulso quase não move ele)
   const ar=nova?1:alfa(s>0?s:.033,14), g0=h.goal[0].clone();h.goal[0].lerp(pt[0],a);
@@ -2004,7 +2007,7 @@ function opcoesTela(){
   }else if(pag==='som'){
     barra('Master Volume: '+(window.volume?Math.round(window.volume*100)+'%':'OFF'),cx-155,oy+59,310,window.volume,f=>guarda('volume',Math.round(f*20)/20));
   }else{
-    chave('CPU Hand Tracking','cpu',A1,L1(0));chave('ARCore','semar',B1,L1(1),true);
+    chave('CPU Hand Tracking','cpu',A1,L1(0));chave('ARCore','semar',B1,L1(1),true);faixa('Hand Smoothing','hsuav',A1,L1(2),'%');faixa('Hand Prediction','hprev',B1,L1(3),'%');
     ['Right fist: break. Open hand: place.','Swing the sword to attack.','Close left hand: inventory.','Pinch to pick up and drop items.'].forEach((t,i)=>centro(t,cx,oy+100+i*14,'#a0a0a0'));
   }
   botao('Done',cx-100,oy+209,200,()=>{if(pag==='opt'){pag=null;fechar()}else pag='opt'})}
