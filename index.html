@@ -568,6 +568,7 @@ function move(m,time,tall){
   const ax=off.x, az=off.z;
   const andando=!inv.visible&&steps.length>=2&&time-steps[steps.length-1]<900, ritmo=nadando?1.2:2;
   if(andando){off.x+=fx*ritmo*dt;off.z+=fz*ritmo*dt}
+  if(!inv.visible&&!morreu){const f=valor(binds.frente)-valor(binds.tras), l=valor(binds.dir)-valor(binds.esq), v=ritmo*1.5*dt/(Math.hypot(f,l)>1?Math.hypot(f,l):1);off.x+=(fx*f-fz*l)*v;off.z+=(fz*f+fx*l)*v}
   const roll=tall?-m[5]:m[1]; // negativo: inclinado para a direita
   if(!inv.visible&&Math.abs(roll)>.25){const k=-Math.sign(roll)*(nadando?.9:1.5)*dt;off.x+=-fz*k;off.z+=fx*k}
   const alto=m[13]>S*.95, antesPe=pe, surgindo=ultX===null;let chao=piso(m[12]+off.x,m[14]+off.z,alto);
@@ -1260,23 +1261,16 @@ function animate(){
     h.pos.lerp(h.alvoPos,k);h.arm.quaternion.slerp(h.alvoGiro,k);
     h.arm.position.setFromMatrixPosition(head.matrix).add(h.pos);
     h.dir.copy(h.arm.position).sub(shoulder(h)).normalize(); // direção do laser
-    h.punch*=.8;h.arm.translateZ(h.punch*.06);
-  }
-  if(L.arm.visible&&R.arm.visible){
-    const gap=R.arm.position.clone().sub(L.arm.position), dist=gap.length(), MIN=.14;
-    if(dist<MIN){
-      if(dist<.001)gap.set(1,0,0).applyQuaternion(headQ);
-      gap.setLength((MIN-dist)/2);R.arm.position.add(gap);L.arm.position.sub(gap);
-    }
   }
   if(morreu)fecharMesa();
-  inv.visible=!morreu&&(mesaOn||L.arm.visible&&L.fist);
+  inv.visible=!morreu&&(mesaOn||ctlInv||L.arm.visible&&L.fist);
   verMorte();desenharVida();
   if(inv.visible&&!mesaOn){
     // sempre reto, de frente e à direita da mão esquerda: segue a posição, ignora o giro do pulso
     // com a tela girada por código (deitado), o painel leva o mesmo giro da câmera
     inv.quaternion.copy(headQ);if(deitado)inv.rotateZ(-Math.PI/2);inv.scale.setScalar(1);
-    inv.position.set(.34,.04,-.25).applyQuaternion(inv.quaternion).add(L.arm.position);
+    if(L.arm.visible)inv.position.set(.34,.04,-.25).applyQuaternion(inv.quaternion).add(L.arm.position);
+    else inv.position.set(0,0,-.5).applyQuaternion(inv.quaternion).add(V().setFromMatrixPosition(head.matrix));
     inv.updateMatrixWorld(true);
   }else{guardar();sobre=false}
   naMao.visible=inv.visible&&pego!=null&&sobre;
@@ -1285,10 +1279,7 @@ function animate(){
     R.arm.updateMatrixWorld(true);
     const tip=R.arm.localToWorld(V().set(0,0,.1));
     // raio na linha ombro -> mão
-    const cima=V().set(0,1,0);if(deitado)cima.applyAxisAngle(V().set(0,0,1),-Math.PI/2);cima.applyQuaternion(headQ);
-    const incl=V().set(0,0,1).applyQuaternion(R.arm.quaternion).dot(cima)-NEUTRO;
-    pulso+=(incl-pulso)*(1-Math.exp(-dt/30));
-    if(!R.held)aim(tip.clone().add(R.dir.clone().addScaledVector(cima,pulso*PESO).normalize()),tip);
+    if(!R.held)aim(tip.clone().add(R.dir),tip);
     const lp=laser.geometry.attributes.position;
     lp.setXYZ(0,tip.x,tip.y,tip.z);lp.setXYZ(1,cross.position.x,cross.position.y,cross.position.z);
     lp.needsUpdate=true;laser.visible=true;laser.material.depthTest=!morreu;
@@ -1500,9 +1491,7 @@ function handle(h,lm,w,P,time,right,q){
   if(!right)return;
   const pinca=!h.fist&&!fechando&&tan(4,8)<.09/z*(h.held?.65:.4);
   if(pinca&&!h.held){
-    const b=hover||(performance.now()-lastHoverAt<400?lastHover:null);
-    if(b&&(morreu?[renascer]:inv.visible?invBtns:barBtns).includes(b)){b.userData.pick();lastHover=null;h.punch=1;navigator.vibrate?.(30)}
-    else if(mesaOn)fecharMesa();else usar();
+    clicar();
   }
   h.held=pinca?1:0;
   h.hist=h.hist.filter(p=>time-p.t<300);
@@ -1513,6 +1502,62 @@ function handle(h,lm,w,P,time,right,q){
 }
 
 let lastHover=null, lastHoverAt=0;
+const ACOES=[['quebrar','Break'],['usar','Place/Use'],['clicar','Click'],['inv','Inventory'],['prox','Next Slot'],['ant','Prev Slot'],['frente','Forward'],['tras','Back'],['esq','Left'],['dir','Right']];
+let binds={},ctlAntes={},ctlInv=false,ouvindo=null,ultimo='none';
+const teclas={};
+try{binds=JSON.parse(localStorage.getItem('binds'))||{}}catch(e){}
+const salvarBinds=()=>{try{localStorage.setItem('binds',JSON.stringify(binds))}catch(e){}};
+const controles=()=>[...(navigator.getGamepads?.()||[])].filter(Boolean);
+function ligar(b){binds[ouvindo.acao]=b;ctlAntes[ouvindo.acao]=1;ouvindo=null;salvarBinds()}
+const nomeBind=b=>!b?'---':b.k?b.k.slice(0,10):(b.a!==undefined?'Stick '+b.a:'Btn '+b.b)+(b.p?' P2':'');
+function valor(b){
+  if(!b)return 0;
+  if(b.k)return teclas[b.k]?1:0;
+  const g=controles().filter(g=>g.id===b.id)[b.p];
+  if(!g)return 0;
+  if(b.b!==undefined)return g.buttons[b.b]?.pressed?1:0;
+  const v=g.axes[b.a];
+  if(Math.abs(b.r)>1)return Math.abs(v-b.t)<.1?1:0;
+  const n=(v-b.r)/(b.t-b.r);
+  return n>.25?Math.min(1,n):0;
+}
+function procurar(){
+  const vistos={};
+  for(const g of controles()){
+    const p=vistos[g.id]??0;vistos[g.id]=p+1;
+    const base=ouvindo.base[g.index]||={b:g.buttons.map(x=>x.pressed),a:[...g.axes]};
+    const i=g.buttons.findIndex((x,i)=>x.pressed&&!base.b[i]);
+    if(i>=0){ultimo='button '+i+' - '+g.id;return ligar({id:g.id,p,b:i})}
+    const a=g.axes.findIndex((v,i)=>Math.abs(v-base.a[i])>.6&&Math.abs(v)<=1.05);
+    if(a>=0){const r=base.a[a],v=g.axes[a];ultimo='stick '+a+' - '+g.id;return ligar({id:g.id,p,a,r,t:Math.abs(r)>1?v:Math.sign(v-r)})}
+  }
+}
+function clicar(){
+    const b=hover||(performance.now()-lastHoverAt<400?lastHover:null);
+    if(b&&(morreu?[renascer]:inv.visible?invBtns:barBtns).includes(b)){b.userData.pick();lastHover=null;R.punch=1;navigator.vibrate?.(30)}
+    else if(mesaOn)fecharMesa();else usar();
+}
+function lerControle(){
+  if(ouvindo)return procurar();
+  for(const [a] of ACOES){
+    const v=valor(binds[a])>.5?1:0, antes=ctlAntes[a]||0;ctlAntes[a]=v;
+    if(v===antes)continue;
+    if(a==='quebrar'){segura=!!v;if(v)act(1)}
+    else if(!v)continue;
+    else if(a==='usar')act(2);
+    else if(a==='clicar')clicar();
+    else if(a==='inv')ctlInv=!ctlInv;
+    else if(a==='prox'||a==='ant'){sel=(sel+(a==='prox'?1:8))%9;refresh()}
+  }
+}
+setInterval(lerControle,16);
+addEventListener('keydown',e=>{
+  const k=e.code&&e.code!=='Unidentified'?e.code:e.key;
+  if(k==='Escape')return;
+  ultimo='key '+k;teclas[k]=true;
+  if(ouvindo){e.preventDefault();ligar({k})}
+});
+addEventListener('keyup',e=>teclas[e.code&&e.code!=='Unidentified'?e.code:e.key]=false);
 // posição "na tela": direção vista pela cabeça
 const seenAt=p=>{const v=p.clone().applyMatrix4(mx.copy(head.matrix).invert());return new THREE.Vector2(v.x/-v.z,v.y/-v.z)};
 function aim(point,origin){
@@ -1838,7 +1883,7 @@ function opcoesTela(){
   if(pag==='packs')return packsTela();
   if(pag==='skin')return skinTela();
   const cx=Math.round(W/2), oy=Math.round((H-240)/2), A1=cx-155, B1=cx+5, L1=i=>oy+59+(i>>1)*24, C=i=>i&1?B1:A1;
-  centro({opt:'Options',video:'Video Settings',som:'Music & Sounds',ctrl:'Controls'}[pag],cx,oy+15);
+  centro({opt:'Options',video:'Video Settings',som:'Music & Sounds',ctrl:'Controls',pad:'Controller'}[pag],cx,oy+15);
   if(pag==='opt'){
     barra('FOV: '+(window.fov?70+window.fov:'Normal'),A1,oy+29,150,(window.fov+30)/60,f=>guarda('fov',Math.round(f*60)-30));
     botao('Online...',B1,oy+29,150,()=>{},false);
@@ -1850,13 +1895,19 @@ function opcoesTela(){
     faixa('Render Distance','chunks',A1,L1(2));faixa('Fog','neblina',B1,L1(3),'%');
     faixa('Sharpness','nit',A1,L1(4),'%');chave('FSR 1','fsr',B1,L1(5));
     chave('Show FPS','fps',A1,L1(6));chave('Timewarp','tw',B1,L1(7));
+  }else if(pag==='pad'){
+    ACOES.forEach(([a,t],i)=>botao(t+': '+(ouvindo?.acao===a?'press...':nomeBind(binds[a])),C(i),oy+29+(i>>1)*24,150,()=>{ouvindo={acao:a,base:{}};for(const g of controles())ouvindo.base[g.index]={b:g.buttons.map(x=>x.pressed),a:[...g.axes]}}));
+    botao('Clear All',cx-100,oy+154,200,()=>{binds={};ouvindo=null;salvarBinds()});
+    centro('Gamepads: '+(controles().map(g=>g.id.slice(0,40)).join(', ')||'none (press a button)'),cx,oy+180,'#a0a0a0');
+    centro('Last input: '+ultimo.slice(0,55),cx,oy+194,'#a0a0a0');
   }else if(pag==='som'){
     barra('Master Volume: '+(window.volume?Math.round(window.volume*100)+'%':'OFF'),cx-155,oy+59,310,window.volume,f=>guarda('volume',Math.round(f*20)/20));
   }else{
+    botao('Controller...',B1,L1(2),150,ir('pad'));
     chave('CPU Hand Tracking','cpu',A1,L1(0));chave('ARCore','semar',B1,L1(1),true);faixa('Hand Smoothing','hsuav',A1,L1(2),'%');
     ['Right fist: break. Open hand: place.','Swing the sword to attack.','Close left hand: inventory.','Pinch to pick up and drop items.'].forEach((t,i)=>centro(t,cx,oy+100+i*14,'#a0a0a0'));
   }
-  botao('Done',cx-100,oy+209,200,()=>{if(pag==='opt'){pag=null;fechar()}else pag='opt'})}
+  botao('Done',cx-100,oy+209,200,()=>{if(pag==='opt'){pag=null;fechar()}else{ouvindo=null;pag=pag==='pad'?'ctrl':'opt'}})}
 let volta='opt',rol=0,rolMax=0,yAntes=null,andou=0,mudou=false;
 function abrirPacks(de){volta=de;rol=0;mudou=false;pag='packs'}
 function sairPacks(){pag=volta;if(!pag)fechar();if(mudou)aplicarPacks()}
